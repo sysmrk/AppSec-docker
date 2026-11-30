@@ -58,13 +58,13 @@ PLAN=PREFIX+'apt-get -s --no-remove upgrade\n'
 DOWNLOAD=PREFIX+r'''
 : > "$work/expected"
 for pin do
-    name=\${pin%%=*}
-    ver=\${pin#*=}
-    old=$(dpkg-query -W -f='\${Version}' "$name")
+    name=${pin%%=*}
+    ver=${pin#*=}
+    old=$(dpkg-query -W -f='${Version}' "$name")
     dpkg --compare-versions "$old" lt "$ver"
     selection=$(dpkg --get-selections "$name")
     if printf '%s\n' "$selection" | grep -Eq '[[:space:]]hold$'; then exit 23; fi
-    printf '%s=%s\n' "\${name%:amd64}" "$ver" >> "$work/expected"
+    printf '%s=%s\n' "${name%:amd64}" "$ver" >> "$work/expected"
 done
 sort "$work/expected" -o "$work/expected"
 apt-get -s --no-remove upgrade > "$work/sim"
