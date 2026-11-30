@@ -77,3 +77,15 @@ provision identical public snapshots on each host; differing policy
 digests fail closed. Verify actual operator UI and concurrent revocation
 during WSL acceptance. Draft validation alone does not authenticate keys
 or advisories.
+
+
+### Trivy vulnerability database freshness gate
+
+V4 acceptance requires a Trivy database whose metadata is within both
+the configured maximum age and its `NextUpdate` validity window. A
+downloaded artifact with overdue `NextUpdate` is not activated, even if
+its `UpdatedAt` is younger than `APPSEC_TRIVY_DB_MAX_AGE_HOURS`.
+If all approved sources fail, the scan fails closed. An administrator
+may explicitly set `APPSEC_TRIVY_DB_ALLOW_OVERDUE_CACHE=true` for a
+time-bounded degraded scan; such a run must not be used as a V4
+remediation benchmark. Refresh retry cooldown defaults to 900 seconds.

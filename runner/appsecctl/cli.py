@@ -238,21 +238,25 @@ def trivy_db_repositories(sources,java=False):
 
 
 def prepare_trivy_database(trivy_image: str, repositories: str, *, java: bool = False) -> None:
-    """Stage each approved OCI artifact; never overwrite a usable cache with failed/older data."""
+    """Stage approved OCI artifacts; expired metadata is fail-closed unless explicitly waived."""
     flag="--java-db-repository" if java else "--db-repository"
     download="--download-java-db-only" if java else "--download-db-only"
     stage_kind="java" if java else "vulnerability"
+    code="TRIVY_JAVA_DB" if java else "TRIVY_DB"
     cache=env("TRIVY_CACHE_VOLUME","appsec_trivy_cache")
     maximum=trivy_max_age(java)
+    allow_overdue=env("APPSEC_TRIVY_DB_ALLOW_OVERDUE_CACHE","false").lower() in ("1","true","yes")
     current=trivy_cache_metadata(trivy_image,cache,java)
     age=trivy_db_age_hours(current)
     if age is not None and age<=maximum and trivy_metadata_fresh(current):
         print(f"TRIVY_DB_READY kind={stage_kind} source=cache age_hours={age:.1f}",flush=True)
         return
     if age is not None and age<=maximum and trivy_refresh_recent(trivy_image,cache,java):
-        job_watch.emit("db_fallback",int(age))
-        print(f"TRIVY_DB_STALE_CACHE kind={stage_kind} age_hours={age:.1f} refresh=cooldown",flush=True)
-        return
+        if allow_overdue:
+            job_watch.emit("db_fallback",int(age))
+            print(f"TRIVY_DB_STALE_CACHE kind={stage_kind} age_hours={age:.1f} refresh=cooldown policy=explicit-allow",flush=True)
+            return
+        raise RuntimeError(f"{code}: Active database is overdue; refresh is in cooldown and stale-cache use is disabled")
     attempts=[]
     for ref in dict.fromkeys(x.strip() for x in repositories.split(",") if x.strip()):
         job_watch.checkpoint()
@@ -264,9 +268,11 @@ def prepare_trivy_database(trivy_image: str, repositories: str, *, java: bool = 
             run_trivy_command(cmd,f"trivy-{stage_kind}-db",timeout_seconds("APPSEC_TRIVY_DB_TIMEOUT_SECONDS",180))
             candidate=trivy_cache_metadata(trivy_image,cache,java,stage)
             candidate_age=trivy_db_age_hours(candidate)
-            print(f"TRIVY_DB_METADATA kind={stage_kind} repository={ref} updated={candidate.get('UpdatedAt')} next_update={candidate.get('NextUpdate')} age_hours={candidate_age}",flush=True)
-            if candidate_age is not None and candidate_age<=maximum:
-                # Prefer newest valid content; never downgrade the active DB.
+            candidate_fresh=trivy_metadata_fresh(candidate)
+            print(f"TRIVY_DB_METADATA kind={stage_kind} repository={ref} updated={candidate.get('UpdatedAt')} next_update={candidate.get('NextUpdate')} age_hours={candidate_age} fresh={str(candidate_fresh).lower()}",flush=True)
+            if candidate_age is not None and candidate_age<=maximum and candidate_fresh:
+                # Only activate fresh content. A merely younger, already-expired
+                # mirror artifact must never replace the active cache.
                 if age is None or candidate_age<=age:
                     trivy_activate_stage(trivy_image,cache,stage,java)
                     current=candidate
@@ -275,8 +281,11 @@ def prepare_trivy_database(trivy_image: str, repositories: str, *, java: bool = 
                     trivy_mark_refresh(trivy_image,cache,java)
                     print(f"TRIVY_DB_READY kind={stage_kind} repository={ref}",flush=True)
                     return
+                reason="Fresh candidate was older than active cache; checking next source"
                 job_watch.emit("db_stale")
+            elif candidate_age is not None and candidate_age<=maximum:
                 reason="Usable but overdue metadata; checking next source"
+                job_watch.emit("db_stale")
             else:
                 reason="Invalid metadata or maximum DB age exceeded"
                 job_watch.emit("db_stale")
@@ -295,15 +304,22 @@ def prepare_trivy_database(trivy_image: str, repositories: str, *, java: bool = 
                 print("TRIVY_DB_STAGE_CLEANUP_FAILED "+stage,flush=True)
         attempts.append(f"{ref}: {reason}")
         print(f"TRIVY_DB_SOURCE_FAILED kind={stage_kind} repository={ref} reason={reason}",flush=True)
-    # Re-read the active pair before accepting the degraded local-only path.
+    # Re-read the active pair: concurrent workers may have installed a fresh DB.
     current=trivy_cache_metadata(trivy_image,cache,java)
     age=trivy_db_age_hours(current)
-    if age is not None and age<=maximum:
+    fresh=trivy_metadata_fresh(current)
+    if age is not None and age<=maximum and not fresh:
         trivy_mark_refresh(trivy_image,cache,java)
-        job_watch.emit("db_fallback",int(age))
-        print(f"TRIVY_DB_STALE_CACHE kind={stage_kind} age_hours={age:.1f} max_age_hours={maximum}",flush=True)
+        if allow_overdue:
+            job_watch.emit("db_fallback",int(age))
+            print(f"TRIVY_DB_STALE_CACHE kind={stage_kind} age_hours={age:.1f} max_age_hours={maximum} policy=explicit-allow",flush=True)
+            return
+        raise RuntimeError(code+": No fresh approved database; active cache is overdue (age_hours="+
+                           f"{age:.1f}, next_update={current.get('NextUpdate')}). "+
+                           "; ".join(attempts)[:1200])
+    if fresh and age is not None and age<=maximum:
+        print(f"TRIVY_DB_READY kind={stage_kind} source=concurrent-refresh age_hours={age:.1f}",flush=True)
         return
-    code="TRIVY_JAVA_DB" if java else "TRIVY_DB"
     raise RuntimeError(code+": No usable approved database within maximum age: "+"; ".join(attempts)[:1200])
 
 
