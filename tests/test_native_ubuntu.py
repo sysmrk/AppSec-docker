@@ -13,6 +13,8 @@ class UbuntuTrialTests(unittest.TestCase):
         self.assertIn("ubuntu-archive-keyring.gpg",u.DOWNLOAD)
         self.assertIn('APT::Get::AllowUnauthenticated "false"',u.DOWNLOAD)
         self.assertIn("apt-get -s --no-remove",u.DOWNLOAD)
+        self.assertIn("apt-get -s --no-remove upgrade",u.DOWNLOAD)
+        self.assertIn("cmp -s",u.DOWNLOAD)
         self.assertIn("apt-get download",u.DOWNLOAD)
         self.assertNotIn("trixie",u.DOWNLOAD)
 

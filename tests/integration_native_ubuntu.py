@@ -22,6 +22,7 @@ def main():
         print("Real Ubuntu signed offline upgrades:",len(plan["updates"]))
     except subprocess.CalledProcessError as exc:
         print((exc.stderr or "")[-4096:])
+        print((exc.stdout or "")[-4096:])
         raise
     finally:
         backport_trial.cleanup(candidate)
