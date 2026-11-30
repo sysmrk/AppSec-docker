@@ -18,6 +18,14 @@ class RPMTests(unittest.TestCase):
         with self.assertRaises(ValueError): r.validate_after(before,{},updates)
         with self.assertRaises(ValueError): r.parse_plan("@@PLAN "+json.dumps([{**record,"repo":"untrusted"}]),before)
         with self.assertRaises(ValueError): r.parse_plan("@@PLAN "+json.dumps([record]),{})
+    def test_effective_linux_environment(self):
+        path=r.DEFAULT_LINUX_PATH
+        self.assertTrue(r.runtime_env_matches(["container=oci"],[path,"container=oci"]))
+        self.assertTrue(r.runtime_env_matches(["A=1",path],[path,"A=1"]))
+        self.assertFalse(r.runtime_env_matches(["PATH=/custom"],[path]))
+        self.assertFalse(r.runtime_env_matches(["A=1"],[path,"A=2"]))
+        self.assertFalse(r.runtime_env_matches(["A=1","A=2"],["A=2",path]))
+
     def test_disabled(self):
         with patch.object(r,"enabled",return_value=False),patch.object(r,"build") as build:
             self.assertEqual(r.attempt("image",{})[1]["status"],"blocked")

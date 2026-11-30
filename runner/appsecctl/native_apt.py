@@ -19,7 +19,7 @@ from . import apt_optimization as apt, apt_repository_review as repo, remediatio
 
 SCHEMA="appsec.native-apt-plan/v1"
 VERSION=re.compile(r"[0-9][A-Za-z0-9.+:~\-]{0,191}")
-INST=re.compile(r"^Inst ([a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?) \[([^\]]+)\] \(([^ ]+)(?: [^\r\n]*)?\)(?: \[[A-Za-z0-9+.:~ _-]+\])?$",re.M)
+INST=re.compile(r"^Inst ([a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?) \[([^\]]+)\] \(([^ ]+)(?: [^\r\n]*)?\)(?: \[[A-Za-z0-9+.:~ _-]+\])*$",re.M)
 CONFIG_KEYS=("Entrypoint","Cmd","User","Env","WorkingDir","ExposedPorts","Healthcheck","Volumes","StopSignal","Labels")
 
 

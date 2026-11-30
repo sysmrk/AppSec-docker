@@ -340,3 +340,11 @@ complete upgrade or a promise that all CVEs can be fixed. RPM header
 comparison uses SHA256 of sorted identity records instead of requiring cmp
 inside minimal images. Oracle CI uses the public major-version image tag;
 a no-upgrade fixture still fails the build regression.
+
+Ubuntu APT may emit multiple bracketed transient dependency annotations on
+one Inst line. The parser accepts these annotations while still checking
+exact installed identity and transaction counts. RPM image runtime config
+validation treats unique Env entries in a different order and Docker's
+implicit default Linux PATH as semantically equivalent; changed explicit
+values or ambiguous duplicate entries still fail. This is recorded as
+runtime_env_comparison, not claimed as byte-identical image metadata.

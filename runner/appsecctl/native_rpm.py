@@ -257,6 +257,25 @@ def hashes(dest,updates):
         result[p.name]=h.hexdigest()
     return result
 
+DEFAULT_LINUX_PATH="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+def runtime_env_matches(before,after):
+    # BuildKit may materialize Docker's implicit Linux PATH or reorder
+    # unique environment keys. Never ignore a changed explicit value.
+    def normalized(rows):
+        result={}
+        for entry in rows or []:
+            key,sep,value=entry.partition("=")
+            if not sep or not key or key in result:
+                return None
+            result[key]=value
+        result.setdefault("PATH",DEFAULT_LINUX_PATH.split("=",1)[1])
+        return result
+    if before==after:
+        return True
+    a,b=normalized(before),normalized(after)
+    return a is not None and b is not None and a==b
+
 def validate_after(before,after,updates):
     expected={**before,**{k:v["identity"] for k,v in updates.items()}}
     if after!=expected:
@@ -315,9 +334,10 @@ def build(image,report,root=ROOT):
         layers=base["RootFS"]["Layers"]
         if iid==image or after["RootFS"]["Layers"][:len(layers)]!=layers:
             raise ValueError("RPM candidate lineage changed")
-        changed=[k for k in native_apt.CONFIG_KEYS if base["Config"].get(k)!=after["Config"].get(k)]
+        changed=[k for k in native_apt.CONFIG_KEYS if (not runtime_env_matches(base["Config"].get(k),after["Config"].get(k)) if k=="Env" else base["Config"].get(k)!=after["Config"].get(k))]
         if changed:
             raise ValueError("RPM runtime configuration changed: "+", ".join(changed))
+        data["runtime_env_comparison"]="exact" if base["Config"].get("Env")==after["Config"].get("Env") else "equivalent_effective_linux_environment"
         validate_after(before,inventory(iid,kind),updates)
         if inventory(image,kind)!=before or policy(kind,root)[0]!=trust:
             raise ValueError("Original RPM image or key policy changed")
