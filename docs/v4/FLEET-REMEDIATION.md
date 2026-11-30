@@ -348,3 +348,13 @@ validation treats unique Env entries in a different order and Docker's
 implicit default Linux PATH as semantically equivalent; changed explicit
 values or ambiguous duplicate entries still fail. This is recorded as
 runtime_env_comparison, not claimed as byte-identical image metadata.
+
+### Managed activation
+
+External APT now defaults to inactive even when a host file is supplied.
+Admin users activate a subset of host-provisioned repositories and order
+priority in Registries. Activation is audited and revisioned in DB
+migration 0025; workers reject stale host digests or revoked generations
+at authorization boundaries. Host key and advisory provisioning remains
+out-of-band and read-only, with no private signing keys or credentials.
+See ACCEPTANCE-TEST.md for revocation and multi-host caveats.

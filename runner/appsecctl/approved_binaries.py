@@ -208,12 +208,24 @@ def discover(image,report,plan,root=ROOT):
         rows=validate(json.loads(data))
         release=vendor.RELEASES[str(report["Metadata"]["OS"]["Name"]).split(".")[0]]
         result["policy_sha256"]=hashlib.sha256(data).hexdigest()
+        from . import external_source_settings as settings
+        activation=settings.snapshot(result["policy_sha256"])
+        result["activation_generation"]=activation["generation"]
+        by_id={r["id"]:r for r in rows}
+        if not activation["selected"]:
+            return {**result,"status":"not_activated"}
+        if not set(activation["selected"])<=set(by_id):
+            raise ValueError("Activation references unknown sources")
+        rows=[by_id[i] for i in activation["selected"]]
         evidence=(report.get("_appsec") or {}).get("fix_discovery") or {}
         findings=evidence.get("findings") or []
         for row in rows:
             if row["suite"]!=release:
                 continue
             try:
+                settings.require_current(result["policy_sha256"],activation["generation"],row["id"])
+                if hashlib.sha256(read_bounded(policy,64*1024)).hexdigest()!=result["policy_sha256"]:
+                    raise ValueError("Host policy changed before repository probe")
                 result["repositories"].append(probe(image,row,plan["inventory"],root,findings))
             except StopRequested:
                 raise

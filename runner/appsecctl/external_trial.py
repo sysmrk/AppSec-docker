@@ -44,7 +44,7 @@ def select(plan,catalog):
         if ranked:
             _,source,updates,rows,claims=sorted(ranked,key=lambda x:(x[0],x[1]))[0]
             return {"repository":repo,"source":source,"updates":updates,"rows":rows,"claims":claims,
-                    "policy_sha256":catalog["policy_sha256"]}
+                    "policy_sha256":catalog["policy_sha256"],"activation_generation":catalog.get("activation_generation")}
     return None
 
 def authorization(chosen,root=ab.ROOT):
@@ -52,6 +52,8 @@ def authorization(chosen,root=ab.ROOT):
     if hashlib.sha256(policy).hexdigest()!=chosen["policy_sha256"]:
         raise ValueError("External repository policy changed")
     repo=chosen["repository"]
+    from . import external_source_settings as settings
+    settings.require_current(chosen["policy_sha256"],chosen.get("activation_generation"),repo["id"])
     rows=ab.validate(json.loads(policy))
     row=next((r for r in rows if r["id"]==repo["id"]),None)
     if not row or any(row[k]!=repo.get(k if k!="url" else "repository") for k in ("url","suite","component","keyring_sha256","advisory_sha256")):
@@ -166,7 +168,7 @@ def attempt(plan,report,catalog,stable,authorized):
             result["blockers"].append("no_matching_advisory_cve_reduction")
         authorization(chosen)
         result.update(repository_id=chosen["repository"]["id"],source=chosen["source"],updates=chosen["updates"],
-                      policy_sha256=chosen["policy_sha256"],observed_advisory_cves=observed,
+                      policy_sha256=chosen["policy_sha256"],activation_generation=chosen["activation_generation"],observed_advisory_cves=observed,
                       baseline_image_id=baseline,trial_image_id=trial["candidate_image_id"],trial_plan_sha256=incremental["plan_sha256"],
                       downloaded_archives_sha256=trial["downloaded_archives_sha256"],
                       trivy_db_files_sha256=hashes,trivy_image_id=scanner,independent_db_files_sha256=a.get("db_files_sha256"))

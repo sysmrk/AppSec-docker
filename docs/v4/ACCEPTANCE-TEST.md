@@ -60,10 +60,20 @@ test data and network; never production credentials.
 
 ## Repository administration
 
-Registries > Approved external binary policy validates and downloads
-a policy draft; it is deliberately not a runtime policy writer. Activate
-the draft only by installing it on the worker host with independently
-verified key/advisory snapshots. No network probing or signing-key
-trust is conferred by draft validation. Full managed activation,
-revocation, audit and multi-worker consistency need their own design
-and tests before production.
+Registries > Approved external binary policy validates and downloads a
+draft. Install it on the host with independently verified public key and
+advisory snapshots. Then reload the activation section, select only
+host-approved sources, order them by priority and save before Start.
+Activation is stored in PostgreSQL, default-deny, audited and bound to
+the exact host policy digest and generation. Disable all to revoke.
+Workers recheck the generation before each probe and at external trial
+authorization boundaries. A changed host policy requires new approval.
+The API reads only the public snapshot directory in the fleet overlay;
+do not store credentials or private signing keys there. It has no
+Docker socket and cannot write trust files. Network operations already
+in progress are not interrupted by revocation; use the workflow Stop
+control for immediate cancellation. Multi-host deployments must
+provision identical public snapshots on each host; differing policy
+digests fail closed. Verify actual operator UI and concurrent revocation
+during WSL acceptance. Draft validation alone does not authenticate keys
+or advisories.

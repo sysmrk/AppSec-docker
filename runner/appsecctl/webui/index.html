@@ -228,7 +228,14 @@
   "repositories": []
 }</textarea>
             <button type="button" id="validate-external-policy" class="primary">Validate and download policy draft</button>
-            <p id="external-policy-feedback" class="hint" role="status">No active policy is changed here.</p>
+            <p id="external-policy-feedback" class="hint" role="status">No active policy is changed by draft validation.</p>
+            <h3>Activate host-approved sources</h3>
+            <p class="hint">The host file and verified public keys remain read-only. Select sources and priority before starting a workflow. Revocation or a changed policy digest invalidates in-flight external candidates at the next validation boundary. Discovery-only sources require advisory evidence before they can be used for remediation.</p>
+            <div id="external-active-sources"></div>
+            <p id="external-activation-feedback" class="hint" role="status"></p>
+            <button type="button" id="reload-external-activation">Reload approved sources</button>
+            <button type="button" id="save-external-activation" class="primary" disabled>Save active sources</button>
+            <button type="button" id="revoke-external-activation" disabled>Disable all external sources</button>
           </section>
           <div class="page-heading"><div><p class="eyebrow">REGISTRY GOVERNANCE</p><h1>Registries</h1><p class="muted">Configure trusted HTTPS registries and approved publishing scope. Credentials stay on the worker or Secret Manager.</p></div></div>
           <form id="registry-form" class="panel form-panel">

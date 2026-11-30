@@ -37,6 +37,15 @@ class WebAPIContractTests(unittest.TestCase):
             response = client.post("/pipelines", json={"image": "nginx:stable"})
             self.assertEqual(response.status_code, 401)
 
+    def test_external_activation_requires_admin(self):
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/api/package-sources/activation").status_code,401)
+            self.assertEqual(client.put("/api/package-sources/activation",json={"expected_generation":0,"selected":[]}).status_code,401)
+        app.dependency_overrides[current_user] = lambda: dict(ADMIN,role="operator")
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/api/package-sources/activation").status_code,403)
+            self.assertEqual(client.put("/api/package-sources/activation",json={"expected_generation":0,"selected":[]}).status_code,403)
+
     def test_cookie_write_requires_first_party_header(self):
         with TestClient(app) as client:
             client.cookies.set("appsec_session", "untrusted-cookie")

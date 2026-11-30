@@ -104,7 +104,7 @@
     if(view==="integrations") request("/api/integrations/status").then(d=>{
       $("integration-ai-status").textContent=d.local_ai_enabled?"Local AI configured: "+d.model+" (model connectivity verified on request)":"Local AI disabled";
     }).catch(e=>{$("integration-ai-status").textContent=e.message;});
-    if(view==="registries"&&state.user?.role==="admin")loadPackageMirrors().catch(e=>notification(e.message,true));
+    if(view==="registries"&&state.user?.role==="admin"){loadPackageMirrors().catch(e=>notification(e.message,true));loadExternalActivation().catch(e=>notification(e.message,true));}
     if (view === "health") refreshSystemHealth().catch(error => notification(error.message, true));
     if (view === "guided") refreshGuided().catch(error => notification(error.message, true));
     if (view === "projects" && state.user?.role === "admin") loadAdminData().catch(error => notification(error.message, true));
@@ -1304,6 +1304,60 @@
       $("package-mirror-feedback").textContent="Saved. Applies to future APT jobs.";
     }catch(e){notification(e.message,true);}
   });
+  let externalActivation=null;
+  let externalOrder=[];
+  function drawExternalActivation(){
+    const host=$("external-active-sources");
+    host.replaceChildren();
+    if(!externalActivation)return;
+    const items=externalActivation.repositories||[];
+    const byId=new Map(items.map(r=>[r.id,r]));
+    const order=[...externalOrder,...items.filter(r=>!externalOrder.includes(r.id)).map(r=>r.id)];
+    for(const id of order){
+      const r=byId.get(id);if(!r)continue;
+      const panel=node("div","panel");
+      const label=node("label","approval-checkbox");
+      const input=document.createElement("input");input.type="checkbox";
+      input.checked=externalOrder.includes(id);input.disabled=!r.key_digest_matches;
+      input.addEventListener("change",()=>{
+        externalOrder=input.checked?[...externalOrder,id]:externalOrder.filter(x=>x!==id);
+        drawExternalActivation();
+      });
+      label.append(input,node("span","",id+" · "+r.suite+" · "+(r.key_digest_matches?(r.advisory_digest_matches?"advisory snapshot matched":"discovery only"):"key unavailable or mismatched")));
+      panel.append(label,node("p","hint",r.url+" · "+r.packages.join(", ")));
+      const position=externalOrder.indexOf(id);
+      if(position>=0){
+        const up=node("button","","Move up");up.type="button";up.disabled=position===0;
+        up.addEventListener("click",()=>{[externalOrder[position-1],externalOrder[position]]=[externalOrder[position],externalOrder[position-1]];drawExternalActivation();});
+        const down=node("button","","Move down");down.type="button";down.disabled=position===externalOrder.length-1;
+        down.addEventListener("click",()=>{[externalOrder[position+1],externalOrder[position]]=[externalOrder[position],externalOrder[position+1]];drawExternalActivation();});
+        panel.append(up,down);
+      }
+      host.appendChild(panel);
+    }
+    if(!items.length)host.appendChild(node("p","hint","No valid host policy provisioned."));
+    $("save-external-activation").disabled=!externalActivation.fleet_enabled||!externalActivation.policy_sha256;
+    $("revoke-external-activation").disabled=false;
+  }
+  async function loadExternalActivation(){
+    const data=await request("/api/package-sources/activation");
+    externalActivation=data;externalOrder=[...data.selected];
+    drawExternalActivation();
+    $("external-activation-feedback").textContent=(data.activation_stale?"Host policy changed; previous approval is inactive. ":"")+
+      "Active sources: "+data.selected.length+" · Generation: "+data.generation+
+      (data.trial_enabled?" · External trial enabled":" · External trial disabled");
+  }
+  async function saveExternalActivation(selected){
+    if(!externalActivation)return;
+    try{
+      await request("/api/package-sources/activation",{method:"PUT",body:JSON.stringify({expected_generation:externalActivation.generation,policy_sha256:externalActivation.policy_sha256,selected})});
+      await loadExternalActivation();
+      notification("External source activation saved.");
+    }catch(e){notification(e.message,true);}
+  }
+  $("reload-external-activation").addEventListener("click",()=>loadExternalActivation().catch(e=>notification(e.message,true)));
+  $("save-external-activation").addEventListener("click",()=>saveExternalActivation([...externalOrder]));
+  $("revoke-external-activation").addEventListener("click",()=>saveExternalActivation([]));
   $("validate-external-policy").addEventListener("click",async()=>{
     const feedback=$("external-policy-feedback");
     try{

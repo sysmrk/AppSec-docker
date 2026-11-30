@@ -1413,6 +1413,33 @@ def validate_external_policy_draft(request: ExternalPolicyDraft,user: dict[str, 
         raise HTTPException(status_code=422,detail="Invalid external repository policy; check HTTPS, release, allowlist and SHA256 values") from None
 
 
+class ExternalSourceActivation(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    expected_generation: int = Field(ge=0)
+    policy_sha256: str | None = Field(default=None,pattern=r"^[0-9a-f]{64}$")
+    selected: list[str] = Field(default_factory=list,max_length=4)
+
+
+@app.get("/api/package-sources/activation")
+def external_source_status(user: dict[str, Any] = Depends(require_role("admin"))):
+    from . import external_source_settings as settings
+    with db.connect() as conn:
+        result=settings.status(conn)
+    return JSONResponse(result,headers={"Cache-Control":"no-store"})
+
+
+@app.put("/api/package-sources/activation")
+def external_source_activate(request: ExternalSourceActivation,user: dict[str, Any] = Depends(require_role("admin"))):
+    from . import external_source_settings as settings
+    try:
+        with db.connect() as conn:
+            return settings.activate(conn,user,request.expected_generation,request.policy_sha256,request.selected)
+    except settings.Conflict as exc:
+        raise HTTPException(status_code=409,detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from None
+
+
 @app.get("/api/manual-workflows/{workflow_id}/optimization")
 def optimization_list(workflow_id: UUID,user: dict[str, Any] = Depends(current_user)):
     from . import optimization, apt_optimization
