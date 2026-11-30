@@ -58,19 +58,19 @@ PLAN=PREFIX+'apt-get -s --no-remove upgrade\n'
 DOWNLOAD=PREFIX+r'''
 : > "$work/expected"
 for pin do
-    name=${pin%%=*}
-    ver=${pin#*=}
-    old=$(dpkg-query -W -f='${Version}' "$name")
+    name=\${pin%%=*}
+    ver=\${pin#*=}
+    old=$(dpkg-query -W -f='\${Version}' "$name")
     dpkg --compare-versions "$old" lt "$ver"
     selection=$(dpkg --get-selections "$name")
-    if printf '%s\\n' "$selection" | grep -Eq '[[:space:]]hold$'; then exit 23; fi
-    printf '%s=%s\\n' "${name%:amd64}" "$ver" >> "$work/expected"
+    if printf '%s\n' "$selection" | grep -Eq '[[:space:]]hold$'; then exit 23; fi
+    printf '%s=%s\n' "\${name%:amd64}" "$ver" >> "$work/expected"
 done
 sort "$work/expected" -o "$work/expected"
 apt-get -s --no-remove upgrade > "$work/sim"
 awk '/^Inst /{
-    if($3 !~ /^\\[/ || $4 !~ /^\\(/)exit 1;
-    p=$2;sub(/:amd64$/,"",p);v=$4;sub(/^\\(/,"",v);print p "=" v
+    if($3 !~ /^\[/ || $4 !~ /^\(/)exit 1;
+    p=$2;sub(/:amd64$/,"",p);v=$4;sub(/^\(/,"",v);print p "=" v
 } /^Remv |^Purg /{exit 1}' "$work/sim" > "$work/actual"
 sort "$work/actual" -o "$work/actual"
 if ! cmp -s "$work/expected" "$work/actual"; then
@@ -78,7 +78,7 @@ if ! cmp -s "$work/expected" "$work/actual"; then
     diff -u "$work/expected" "$work/actual" >&2 || true
     exit 24
 fi
-grep -Eq '^[0-9]+ upgraded, 0 newly installed, 0 to remove and [0-9]+ not upgraded\\.$' "$work/sim" || exit 25
+grep -Eq '^[0-9]+ upgraded, 0 newly installed, 0 to remove and [0-9]+ not upgraded\.$' "$work/sim" || exit 25
 mkdir -p /tmp/appsec-download
 cd /tmp/appsec-download
 apt-get download "$@"
