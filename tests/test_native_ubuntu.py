@@ -30,6 +30,11 @@ class UbuntuTrialTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             native_apt.changes(line.replace("0 to remove","1 to remove"),{"libext2fs2t64":{"version":"1.47.0-2.4~exp1ubuntu4"}},allow_unchanged=True)
 
+    def test_empty_transient_annotation(self):
+        from appsecctl import native_apt
+        line="Inst libncursesw6 [6.4+20240113-1ubuntu2] (6.4+20240113-1ubuntu2.2 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64]) []\n1 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.\n"
+        self.assertEqual(native_apt.changes(line,{"libncursesw6":{"version":"6.4+20240113-1ubuntu2"}},allow_unchanged=True)["libncursesw6"]["after"],"6.4+20240113-1ubuntu2.2")
+
     def test_disabled(self):
         with patch.object(u,"enabled",return_value=False),patch.object(u,"plan") as plan:
             self.assertEqual(u.attempt("image",{})[1]["status"],"blocked")
