@@ -28,11 +28,8 @@ PKG = re.compile(r"[a-z0-9][a-z0-9+.-]*(?::[a-z0-9][a-z0-9-]*)?")
 OPTIONAL = ("nginx-module-image-filter", "nginx-module-xslt", "nginx-module-geoip")
 FORMAT = r'${binary:Package}\t${Version}\t${db:Status-Status}\t${Essential}\t${Protected}\t${Priority}\n'
 # Explicit operator-selected endpoint pairs, not arbitrary URLs or automatic fallback.
-MIRRORS = {
-    "tuna": ("https://mirrors.tuna.tsinghua.edu.cn/debian",
-             "https://mirrors.tuna.tsinghua.edu.cn/debian-security"),
-    "debian": ("https://deb.debian.org/debian", "https://deb.debian.org/debian-security"),
-}
+from . import package_mirrors
+MIRRORS = package_mirrors.DEBIAN
 
 
 def run(args, timeout=180, *, capture=True):
@@ -231,6 +228,7 @@ def build(plan, report, approved):
 
 
 def availability(image, mirror):
+    package_mirrors.require_debian(mirror)
     inspect(image)
     main, security=MIRRORS[mirror]
     # Disable all existing source entries for this disposable probe; preserve

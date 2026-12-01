@@ -103,6 +103,8 @@ def download(image,mirror,updates,dest,*,script=DOWNLOAD,endpoints=None,ca_bundl
         if not apt.PKG.fullmatch(name) or not VERSION.fullmatch(row["after"]):
             raise ValueError("Invalid package pin")
         args.append(name+"="+row["after"])
+    if endpoints is None:
+        apt.package_mirrors.require_debian(mirror)
     main,security=endpoints if endpoints is not None else apt.MIRRORS[mirror]
     container="appsec-apt-download-"+uuid4().hex
     try:

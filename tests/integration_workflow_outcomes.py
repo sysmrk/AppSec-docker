@@ -58,7 +58,10 @@ def main():
         save(after)
         db.insert_scan_diff(conn, pipeline, before["id"], after["id"], [], [], [])
         diff = ui_queries.pipeline_details(conn, pipeline)["diffs"][0]
-        assert (diff["report_fixed_count"], diff["report_remaining_count"], diff["coverage_unknown_count"]) == (0, 2, 1)
+        assert (diff["report_fixed_count"], diff["report_remaining_count"], diff["coverage_unknown_count"]) == (1, 2, 1)
+        assert diff["report_introduced_count"] == 1
+        details=ui_queries.pipeline_details(conn,pipeline)
+        assert [x["finding_metrics"]["total"] for x in details["scans"]]==[4,3]
     print("Private workflow visibility, no-update completion and historical comparison verified")
 
 

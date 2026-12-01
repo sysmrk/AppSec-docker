@@ -30,8 +30,12 @@ def availability(image, mirrors):
         raise ValueError("Use a unique explicitly approved mirror priority list")
     attempts=[]
     for mirror in mirrors:
+        apt.package_mirrors.require_debian(mirror)
         try:
             result=apt.availability(image,mirror)
+        except subprocess.TimeoutExpired:
+            attempts.append({"mirror":mirror,"status":"transport_unavailable"})
+            continue
         except subprocess.CalledProcessError as exc:
             if not transport_error(exc.stderr):
                 raise RuntimeError("APT probe failed; unknown or trust error; fallback refused") from None

@@ -30,11 +30,11 @@ def enabled():
 
 def mirrors(conn):
     row=conn.execute("SELECT mirrors FROM package_mirror_settings WHERE id=1").fetchone()
-    return list(row["mirrors"]) if row else []
+    return apt.package_mirrors.effective_debian(list(row["mirrors"]) if row else [])
 
 
 def set_mirrors(conn, user, selected):
-    if not isinstance(selected,list) or len(selected)!=len(set(selected)) or not set(selected)<=set(apt.MIRRORS):
+    if not isinstance(selected,list) or len(selected)!=len(set(selected)) or not set(selected)<=set(apt.package_mirrors.available_debian()):
         raise ValueError("Choose an ordered list of supported mirror names")
     conn.execute("UPDATE package_mirror_settings SET mirrors=%s,updated_at=now() WHERE id=1",(Jsonb(selected),))
     db.insert_audit(conn,str(user["id"]),"optimization.mirrors.updated",metadata={"mirrors":selected})
@@ -266,7 +266,7 @@ def execute(task):
         raise ValueError("V4 preservation policy: package removal is disabled")
     with db.connect() as conn:
         scan=db.get_scan(conn,str(task["scan_id"]))
-        current=conn.execute("SELECT mirrors FROM package_mirror_settings WHERE id=1").fetchone()
+        current={"mirrors":mirrors(conn)}
         actor_id=task["approved_by"] if task["state"]=="building" else task["created_by"]
         actor=conn.execute("SELECT role,disabled FROM users WHERE id=%s",(actor_id,)).fetchone()
     if not actor or actor["role"]!="admin" or actor["disabled"]:
