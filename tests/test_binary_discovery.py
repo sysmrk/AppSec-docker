@@ -50,3 +50,30 @@ class BinaryDiscoveryTests(unittest.TestCase):
         self.assertEqual(b.simulation(line,0,inventory,{"curl":"3.0"},{"curl"})["status"],"held_package_blocked")
         self.assertEqual(b.simulation(line.replace("(3.0","(1.0"),0,inventory,{"curl":"1.0"},set())["status"],"downgrade_or_reinstall_blocked")
         self.assertEqual(b.simulation(line,0,inventory,{"curl":"4.0"},set())["status"],"simulation_unverified")
+
+    def test_dependency_closure_metadata_and_missing_archives(self):
+        out,inventory,findings=self.fixture(True)
+        baseline=b.parse(out,inventory,findings)["simulations"]["curl"]["closure_review"]
+        self.assertEqual(baseline["status"],"blocked")
+        self.assertIn("archive_metadata_missing:libngtcp2-16",baseline["blockers"])
+        markers=""
+        for name,version,digest in [
+            ("curl","8.21.0-2~bpo13+1","a"*64),
+            ("libcurl4t64:amd64","8.21.0-2~bpo13+1","a"*64),
+            ("libngtcp2-16","1.22.1-1~bpo13+1","b"*64),
+        ]:
+            bare=name.split(":")[0]
+            source="curl" if bare in ("curl","libcurl4t64") else "ngtcp2"
+            markers+=f"@@CLOSURE\t{name}\t{version}\nPackage: {bare}\nVersion: {version}\nArchitecture: amd64\nSource: {source}\nSHA256: {digest}\nSize: 100\nFilename: pool/main/test/{bare}.deb\n@@ENDCLOSURE\n"
+        complete=out.replace("@@ENDSIM\n","@@ENDSIM\n"+markers)
+        sim=b.parse(complete,inventory,findings)["simulations"]["curl"]
+        self.assertEqual(sim["status"],"dependency_additions_not_authorized")
+        review=sim["closure_review"]
+        self.assertEqual(review["status"],"exact_closure_review_ready")
+        self.assertEqual(review["additions"],1)
+        self.assertEqual(review["package_changes"],3)
+        self.assertFalse(review["installation_authorized"])
+        self.assertFalse(review["publication_authorized"])
+        self.assertEqual(next(r for r in review["changes"] if r["package"]=="libngtcp2-16")["role"],"dependency_addition")
+        with self.assertRaises(ValueError):
+            b.parse(complete.replace("@@CLOSURE\tlibngtcp2-16\t1.22.1-1~bpo13+1","@@CLOSURE\tlibngtcp2-16\t9.0"),inventory,findings)

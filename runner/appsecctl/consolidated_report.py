@@ -170,6 +170,12 @@ def fleet_section(original, execution):
                      '<p class="muted">'+e(binary.get("message"))+'</p><div class="table-scroll"><table><thead><tr><th>Package</th><th>Installed</th><th>Candidate</th><th>Source version</th><th>Archive SHA256</th><th>Dependency review</th><th>Threshold leads</th><th>Security review</th></tr></thead><tbody>'+binary_rows+'</tbody></table></div>')
         for source,sim in sorted((binary.get("simulations") or {}).items()):
             binary_html+='<p>'+e(source)+': '+e(sim.get("status"))+' · upgrades: '+e(sim.get("updates"))+' · additions: '+e(sim.get("additions"))+' · removals: '+e(sim.get("removals"))+(' · '+e(sim["reason"]) if sim.get("reason") else '')+'</p>'
+            closure=sim.get("closure_review") or {}
+            if closure:
+                binary_html+='<p>Dependency closure review: '+e(closure.get("status"))+' · Changes: '+e(closure.get("package_changes"))+' · New dependencies: '+e(closure.get("additions"))+' · Blockers: '+e(", ".join(closure.get("blockers") or []) or "—")+'</p>'
+                for row in closure.get("changes") or []:
+                    archive=row.get("archive_metadata") or {}
+                    binary_html+='<p>'+e(row.get("role"))+' · '+e(row.get("package"))+' · '+e(row.get("before") or "NEW")+' → '+e(row.get("after"))+' · Source: '+e(archive.get("source_package"))+' · SHA256: '+e(archive.get("sha256"))+'</p>'
         upstream=binary.get("curl_upstream_review") or {}
         if upstream:
             binary_html+='<p>Curl upstream review: '+e(upstream.get("status"))+' · New exposure leads: '+e(", ".join(upstream.get("new_exposure_ids") or []) or "—")+'</p>'

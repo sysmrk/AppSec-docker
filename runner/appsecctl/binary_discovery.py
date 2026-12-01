@@ -11,7 +11,7 @@ import re
 import subprocess
 import time
 from uuid import uuid4
-from . import apt_optimization as apt, fix_discovery as vendor, native_apt, upstream_curl, job_watch
+from . import apt_optimization as apt, fix_discovery as vendor, native_apt, upstream_curl, job_watch, dependency_review
 
 PROBE=r'''
 export LC_ALL=C
@@ -95,6 +95,18 @@ for src in $(awk '{print $1}' "$work/pins" | sort -u); do
   fi
   cat "$work/sim"
   echo '@@ENDSIM'
+  # Inspect metadata for the exact proposed transaction, including dependencies.
+  # This is read-only and does not change APT policy or install packages.
+  awk '/^Inst /{i=3;if($i~/^\[/)i++;if($i!~/^\(/)exit 1;v=$i;sub(/^\(/,"",v);print $2,v}' "$work/sim" > "$work/closure"
+  if test "$(wc -l < "$work/closure")" -le 16; then
+    while read -r name ver; do
+      printf '@@CLOSURE\t%s\t%s\n' "$name" "$ver"
+      if apt-cache show "$name=$ver" > "$work/closure-show"; then
+        awk '/^(Package|Version|Architecture|Source|SHA256|Size|Filename): /{print} /^$/{print ""}' "$work/closure-show"
+      fi
+      echo '@@ENDCLOSURE'
+    done < "$work/closure"
+  fi
 done
 echo '@@COMPLETE'
 '''
@@ -242,6 +254,33 @@ def parse(output,inventory,findings):
                 raise ValueError("Simulation without candidate")
             simulations[src]=simulation("\n".join(lines[i:end]),exit_code,inventory,pins,holds)
             i=end+1
+            archives={}
+            while i<len(lines)-1 and lines[i].startswith("@@CLOSURE\t"):
+                fields=lines[i].split("\t")
+                if len(fields)!=3:
+                    raise ValueError("Malformed dependency archive marker")
+                _,name,version=fields
+                end=lines.index("@@ENDCLOSURE",i+1)
+                changes=simulations[src].get("changes") or {}
+                try:
+                    key=apt.resolve(name,changes)
+                except ValueError:
+                    # An unsuccessful simulation may still emit Inst lines.
+                    if simulations[src].get("status") not in ("existing_package_upgrades_only","dependency_additions_not_authorized"):
+                        i=end+1
+                        continue
+                    raise
+                if key in archives or changes[key]["after"]!=version:
+                    raise ValueError("Dependency archive differs from solver transaction")
+                try:
+                    archives[key]=metadata("\n".join(lines[i+1:end]),key,version)
+                except ValueError:
+                    archives[key]={}
+                i=end+1
+            if len(archives)>dependency_review.MAX_CHANGES:
+                raise ValueError("Dependency metadata limit exceeded")
+            simulations[src]["closure_review"]=dependency_review.review(
+                simulations[src],[c for c in candidates if c["installed_source"]==src],inventory,archives)
         else:
             raise ValueError("Unexpected Backports probe output")
     if len(candidates)>256 or len(simulations)>24:
