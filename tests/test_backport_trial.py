@@ -48,7 +48,7 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(result["eligible_groups"],6)
 
     def test_cancellation_releases_only_owned_intermediate(self):
-        from .workflow_control import StopRequested
+        from appsecctl.workflow_control import StopRequested
         plan={"mirror":"tuna","updates":{}}
         stable={"candidate":"stable"}
         first={"candidate":"first","updated_packages":{}}

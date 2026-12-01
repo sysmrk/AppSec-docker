@@ -194,6 +194,13 @@ def _attempt_one(plan,report,stable,chosen):
         release=vendor.RELEASES[str(report["Metadata"]["OS"]["Name"]).split(".")[0]]
         trial=native_apt._build_exact(combined,generic=True,archive_script=archive_script(release),
                                       required_hashes=sorted(pins.values()),required_archive_sha256=pins)
+        # Re-pinning a previously observed archive is not new proof of an
+        # independently matched signed index record. Preserve its evidence level.
+        if stable:
+            for name,old in stable["package_provenance"].items():
+                row=trial["package_provenance"][name]
+                row["approved_index_digest_matched"]=old.get("approved_index_digest_matched",False)
+                row["repository_origin_status"]=old.get("repository_origin_status","not_independently_recorded")
         baseline=stable["candidate_image_id"] if stable else plan["image_id"]
         from .optimization import offline_compare
         reports,hashes,scanner=offline_compare([baseline,trial["candidate_image_id"]],report["_appsec"]["scanner_image"])
