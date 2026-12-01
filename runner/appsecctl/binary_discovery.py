@@ -59,18 +59,28 @@ NF==3 {s=trim($3);n=split(s,a,/[[:space:]]+/);
 if(n==4 && (a[1]==origin || a[1]==origin "/") && a[2]==suite &&
 (a[3]=="amd64" || a[3]=="all") && a[4]=="Packages")
 print trim($1),trim($2)}' "$work/madison" > "$work/versions"
+printf '%s\n' "$@" > "$work/inventory-names"
+for version_rank in 1 2; do
+echo "@@VERSIONROUND	$version_rank"
 : > "$work/pins"
 dpkg --get-selections | awk '$2=="hold"{print "@@HOLD\t"$1}'
 count=0
-for name do
+while IFS= read -r name; do
   bare=${name%%:*}
   old=$(dpkg-query -W -f='${Version}' "$name")
   src=$(dpkg-query -W -f='${source:Package}' "$name")
   srcver=$(dpkg-query -W -f='${source:Version}' "$name")
   best=
-  for ver in $(awk -v p="$name" -v b="$bare" '$1==p || $1==b {print $2}' "$work/versions"); do
-    if dpkg --compare-versions "$ver" gt "$old" &&
-       { test -z "$best" || dpkg --compare-versions "$ver" gt "$best"; }; then best=$ver; fi
+  previous=
+  for step in $(seq "$version_rank"); do
+    best=
+    for ver in $(awk -v p="$name" -v b="$bare" '$1==p || $1==b {print $2}' "$work/versions"); do
+      if dpkg --compare-versions "$ver" gt "$old" &&
+         { test -z "$previous" || dpkg --compare-versions "$previous" gt "$ver"; } &&
+         { test -z "$best" || dpkg --compare-versions "$ver" gt "$best"; }; then best=$ver; fi
+    done
+    test -n "$best" || break
+    previous=$best
   done
   test -n "$best" || continue
   count=$((count+1))
@@ -81,7 +91,7 @@ for name do
        /^$/{print ""}' "$work/show"
   echo '@@ENDPACKAGE'
   printf '%s %s=%s\n' "$src" "$name" "$best" >> "$work/pins"
-done
+done < "$work/inventory-names"
 groups=0
 for src in $(awk '!seen[$1]++ {print $1}' "$work/pins"); do
   groups=$((groups+1))
@@ -109,6 +119,7 @@ for src in $(awk '!seen[$1]++ {print $1}' "$work/pins"); do
   fi
 done
 echo '@@COMPLETE'
+done
 '''
 
 def metadata(text,name,version):
@@ -293,6 +304,39 @@ def parse(output,inventory,findings):
             "threshold_lead_count":sum(len(c["threshold_leads"]) for c in candidates),
             "automatic_selection_count":0,"publication_authorized":False}
 
+def parse_version_rounds(output,inventory,findings):
+    """Two independent, bounded probes against the same authenticated indexes."""
+    parts=re.split(r"^@@VERSIONROUND\t([12])\n",output,flags=re.M)
+    if len(parts)!=5 or parts[0] or parts[1]!="1" or parts[3]!="2":
+        raise ValueError("Incomplete version round evidence")
+    primary=parse(parts[2],inventory,findings)
+    fallback=parse(parts[4],inventory,findings)
+    primary["version_rank"]=1
+    fallback["version_rank"]=2
+    # Never construct an alternative from only a subset of a source group's
+    # primary binaries, or silently mix different source versions.
+    latest={}
+    for c in primary["candidates"]:
+        latest.setdefault(c["installed_source"],{})[c["package"]]=c
+    older={}
+    for c in fallback["candidates"]:
+        older.setdefault(c["installed_source"],{})[c["package"]]=c
+    blocked={}
+    for source,rows in older.items():
+        first=latest.get(source,{})
+        if set(rows)!=set(first):
+            blocked[source]="incomplete_source_group"
+        elif any(c.get("status")!="signed_binary_found" or
+                 not vendor.ge(first[n]["candidate"],c["candidate"]) or
+                 vendor.ge(c["candidate"],first[n]["candidate"]) for n,c in rows.items()):
+            blocked[source]="alternative_identity_or_order_unverified"
+        elif len({c.get("source_version") for c in rows.values()})!=1:
+            blocked[source]="mixed_source_versions"
+    fallback["fallback_blocked_groups"]=blocked
+    primary["alternative_catalogs"]=[fallback]
+    return primary
+
+
 def curl_range_review(result,findings,image):
     rows=[c for c in result["candidates"] if c.get("status")=="signed_binary_found" and c.get("source_package")=="curl"]
     if not rows:
@@ -339,11 +383,13 @@ def discover(image,report,plan):
              "--entrypoint","/bin/sh",image,"-ec",PROBE,"probe",main,security,release,*version_targets.ordered_inventory(inventory,selected)],420)
         evidence=(report.get("_appsec") or {}).get("fix_discovery") or {}
         findings=evidence.get("findings") or []
-        result=version_targets.annotate(parse(output,inventory,findings),selected,unmatched)
-        result.update(mirror=mirror,suite=release+"-backports",repository=main,
-                      vendor_snapshot_sha256=evidence.get("snapshot_sha256"),
-                      message="Read-only official Backports review, prioritized by raw vulnerable binaries. FixedVersion and vendor thresholds are not required for local version trials. Stable plan remains unchanged.")
-        curl_range_review(result,findings,image)
+        result=parse_version_rounds(output,inventory,findings)
+        for catalog in [result,*result["alternative_catalogs"]]:
+            version_targets.annotate(catalog,selected,unmatched)
+            catalog.update(mirror=mirror,suite=release+"-backports",repository=main,
+                           vendor_snapshot_sha256=evidence.get("snapshot_sha256"),
+                           message="Read-only official Backports review; FixedVersion is not a trial prerequisite.")
+            curl_range_review(catalog,findings,image)
         job_watch.emit("binary_candidates",result["candidate_count"])
         return result
     finally:

@@ -84,3 +84,35 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(selected["original_no_fixed_version_ids"],["CVE-2026-1234"])
         row["original_advisory_ids"]=[]
         self.assertIsNone(t.select(plan,catalog))
+
+    def test_fallback_version_after_latest_rejected(self):
+        plan={"mirror":"tuna","inventory":{"libtest":{"version":"1.0"}},"updates":{}}
+        def catalog(rank,version,status="existing_package_upgrades_only"):
+            row={"package":"libtest","installed_source":"test","source_package":"test","before":"1.0",
+                 "candidate":version,"status":"signed_binary_found","security_status":"unverified",
+                 "sha256":str(rank)*64,"threshold_leads":[],"original_advisory_ids":["CVE-2026-1234"],
+                 "original_no_fixed_version_ids":["CVE-2026-1234"]}
+            return {"status":"completed","mirror":"tuna","version_rank":rank,"candidates":[row],"simulations":{
+                "test":{"status":status,"changes":{"libtest":{"before":"1.0","after":version}}}}}
+        first=catalog(1,"3.0")
+        second=catalog(2,"2.0")
+        first["alternative_catalogs"]=[second]
+        self.assertEqual([c["version_rank"] for c in t.ranked_candidates(plan,first)],[1,2])
+        candidate={"candidate":"new","updated_packages":{"libtest":{"before":"1.0","after":"2.0"}}}
+        accepted={"status":"selected_local_candidate"}
+        rejected={"status":"rejected"}
+        with patch.object(t,"enabled",return_value=True),patch.object(t.independent_scan,"enabled",return_value=True),patch.object(t.job_watch,"checkpoint"),patch.object(t,"_attempt_one",side_effect=[(None,rejected),(candidate,accepted)]) as attempt:
+            result,summary=t.attempt(plan,{},first,None,["tuna"])
+        self.assertIs(result,candidate)
+        self.assertEqual(attempt.call_count,2)
+        self.assertEqual([x["version_rank"] for x in summary["attempts"]],[1,2])
+        self.assertEqual(summary["eligible_groups"],1)
+        self.assertEqual(summary["eligible_version_options"],2)
+        with patch.object(t,"enabled",return_value=True),patch.object(t.independent_scan,"enabled",return_value=True),patch.object(t.job_watch,"checkpoint"),patch.object(t,"_attempt_one",return_value=(candidate,accepted)) as attempt:
+            _,summary=t.attempt(plan,{},first,None,["tuna"])
+        self.assertEqual(attempt.call_count,1)
+        self.assertEqual(summary["skipped_alternatives"],1)
+        first["simulations"]["test"]["status"]="dependency_conflict"
+        self.assertEqual(t.select(plan,first)["version_rank"],2)
+        second["fallback_blocked_groups"]={"test":"incomplete_source_group"}
+        self.assertIsNone(t.select(plan,first))

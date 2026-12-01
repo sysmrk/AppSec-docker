@@ -179,6 +179,11 @@ def fleet_section(original, execution):
                 for row in closure.get("changes") or []:
                     archive=row.get("archive_metadata") or {}
                     binary_html+='<p>'+e(row.get("role"))+' · '+e(row.get("package"))+' · '+e(row.get("before") or "NEW")+' → '+e(row.get("after"))+' · Source: '+e(archive.get("source_package"))+' · SHA256: '+e(archive.get("sha256"))+'</p>'
+        for alternative in binary.get("alternative_catalogs") or []:
+            binary_html+='<h3>Alternative official Backports versions</h3><p>Version rank: '+e(alternative.get("version_rank"))+' · '+e(alternative.get("status"))+' · Candidates: '+e(alternative.get("candidate_count"))+'</p>'
+            for c in alternative.get("candidates") or []:
+                source=c.get("installed_source")
+                binary_html+='<p>'+e(c.get("package"))+' · '+e(c.get("before"))+' → '+e(c.get("candidate"))+' · '+e(c.get("status"))+' · '+e(c.get("dependency_status"))+' · SHA256: '+e(c.get("sha256"))+' · Fallback blocker: '+e((alternative.get("fallback_blocked_groups") or {}).get(source) or "—")+'</p>'
         upstream=binary.get("curl_upstream_review") or {}
         if upstream:
             binary_html+='<p>Curl upstream review: '+e(upstream.get("status"))+' · New exposure leads: '+e(", ".join(upstream.get("new_exposure_ids") or []) or "—")+'</p>'
@@ -210,9 +215,9 @@ def fleet_section(original, execution):
         binary_html+='<h3>Local Backports trial</h3><p>'+e(trial.get("status"))+' · '+e(trial.get("source"))+' · '+e(trial.get("message"))+'</p>'
         binary_html+='<p>Incremental reduction: Trivy '+e(trial.get("trivy_net_reduction"))+' · Grype '+e(trial.get("grype_net_reduction"))+' · Blockers: '+e(", ".join(trial.get("blockers") or []) or "—")+'</p>'
         if "accepted_group_count" in trial:
-            binary_html+='<p>Accepted groups: '+e(trial.get("accepted_group_count"))+' · '+e(", ".join(trial.get("accepted_groups") or []) or "—")+' · Eligible groups not attempted: '+e(trial.get("unattempted_group_count"))+'</p>'
+            binary_html+='<p>Accepted groups: '+e(trial.get("accepted_group_count"))+' · '+e(", ".join(trial.get("accepted_groups") or []) or "—")+' · Eligible groups not attempted: '+e(trial.get("unattempted_group_count"))+' · Eligible version options: '+e(trial.get("eligible_version_options"))+'</p>'
         for attempt in trial.get("attempts") or []:
-            binary_html+='<p>Attempt: '+e(attempt.get("source"))+' · '+e(attempt.get("status"))+' · '+e(attempt.get("message"))+' · Blockers: '+e(", ".join(attempt.get("blockers") or []) or "—")+'</p>'
+            binary_html+='<p>Attempt: '+e(attempt.get("source"))+' · Version rank: '+e(attempt.get("version_rank"))+' · '+e(attempt.get("status"))+' · '+e(attempt.get("message"))+' · Blockers: '+e(", ".join(attempt.get("blockers") or []) or "—")+'</p>'
             for row in attempt.get("target_observations") or []:
                 binary_html+='<p>Trial package: '+e(row.get("package"))+' · '+e(row.get("before_version"))+' → '+e(row.get("candidate_version"))+' · Remaining raw advisory IDs: '+e(", ".join(row.get("remaining_advisory_ids") or []) or "—")+' · No longer reported (not verified fixed): '+e(", ".join(row.get("no_longer_reported_ids") or []) or "—")+' · Newly reported: '+e(", ".join(row.get("newly_reported_ids") or []) or "—")+'</p>'
     records=(execution.get("native_candidate") or {}).get("package_provenance") or {}

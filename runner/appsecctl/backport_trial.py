@@ -10,7 +10,7 @@ def enabled():
 
 MAX_TRIALS = 4
 
-def ranked_candidates(plan,catalog):
+def _ranked_catalog(plan,catalog):
     if catalog.get("status")!="completed" or catalog.get("mirror")!=plan["mirror"]:
         return []
     groups={}
@@ -18,6 +18,8 @@ def ranked_candidates(plan,catalog):
         groups.setdefault(c["installed_source"],[]).append(c)
     ranked=[]
     for source,rows in groups.items():
+        if source in (catalog.get("fallback_blocked_groups") or {}):
+            continue
         sim=(catalog.get("simulations") or {}).get(source) or {}
         if sim.get("status")!="existing_package_upgrades_only" or any(
             c.get("status")!="signed_binary_found" or c.get("security_status")=="UPSTREAM_REGRESSION_LEAD" or
@@ -45,8 +47,21 @@ def ranked_candidates(plan,catalog):
                             "original_advisory_ids":sorted(ids),
                             "original_no_fixed_version_ids":sorted(missing),
                             "unique_advisory_leads":len(leads),
+                            "version_rank":catalog.get("version_rank",1),
+                            "severity_rank":severity,
                             "selection_basis":"newer_signed_binary_for_reported_package"}))
     return [row for _,row in sorted(ranked,key=lambda x:x[0])]
+
+def ranked_candidates(plan,catalog):
+    if catalog.get("status")!="completed":
+        return []
+    choices=_ranked_catalog(plan,catalog)
+    for alternative in catalog.get("alternative_catalogs") or []:
+        if alternative.get("version_rank")==2:
+            choices.extend(_ranked_catalog(plan,alternative))
+    return sorted(choices,key=lambda c:(-c["severity_rank"],-len(c["original_advisory_ids"]),
+                                        c["source"],c["version_rank"],-c["unique_advisory_leads"]))
+
 
 def select(plan,catalog):
     ranked=ranked_candidates(plan,catalog)
@@ -131,10 +146,19 @@ def attempt(plan,report,catalog,stable,authorized):
     selected_result=None
     current_plan={**plan,"updates":dict(plan["updates"])}
     try:
-        for chosen in ranked[:MAX_TRIALS]:
+        attempted_sources=set()
+        skipped_alternatives=0
+        for chosen in ranked:
+            if chosen["source"] in accepted_groups:
+                skipped_alternatives+=1
+                continue
+            if len(attempts)>=MAX_TRIALS:
+                break
             job_watch.checkpoint()
             candidate,result=_attempt_one(current_plan,report,selected,chosen)
-            attempts.append(result)
+            attempts.append({**result,"version_rank":chosen.get("version_rank",1),
+                             "source":chosen["source"],"requested_updates":chosen.get("updates",{})})
+            attempted_sources.add(chosen["source"])
             if result["status"]!="selected_local_candidate":
                 continue
             previous=selected
@@ -144,9 +168,11 @@ def attempt(plan,report,catalog,stable,authorized):
             current_plan={**current_plan,"updates":dict(selected["updated_packages"])}
             if previous is not None and previous is not stable:
                 cleanup(previous)
-        summary={"attempts":attempts,"eligible_groups":len(ranked),"trial_limit":MAX_TRIALS,
+        eligible_sources={c["source"] for c in ranked}
+        summary={"attempts":attempts,"eligible_groups":len(eligible_sources),"trial_limit":MAX_TRIALS,
+                 "eligible_version_options":len(ranked),"skipped_alternatives":skipped_alternatives,
                  "accepted_groups":accepted_groups,"accepted_group_count":len(accepted_groups),
-                 "unattempted_group_count":max(0,len(ranked)-len(attempts))}
+                 "unattempted_group_count":len(eligible_sources-attempted_sources)}
         if selected_result:
             return selected,{**selected_result,**summary,
                              "message":"Accepted groups accumulated; each step compared against the last accepted image"}

@@ -77,3 +77,24 @@ class BinaryDiscoveryTests(unittest.TestCase):
         self.assertEqual(next(r for r in review["changes"] if r["package"]=="libngtcp2-16")["role"],"dependency_addition")
         with self.assertRaises(ValueError):
             b.parse(complete.replace("@@CLOSURE\tlibngtcp2-16\t1.22.1-1~bpo13+1","@@CLOSURE\tlibngtcp2-16\t9.0"),inventory,findings)
+
+    def test_second_newer_version_keeps_complete_source_group(self):
+        first,inventory,findings=self.fixture(False)
+        second=first.replace("8.21.0-2~bpo13+1","8.20.0-2~bpo13+1")
+        result=b.parse_version_rounds("@@VERSIONROUND\t1\n"+first+"@@VERSIONROUND\t2\n"+second,inventory,findings)
+        self.assertEqual(result["version_rank"],1)
+        fallback=result["alternative_catalogs"][0]
+        self.assertEqual(fallback["version_rank"],2)
+        self.assertEqual(fallback["fallback_blocked_groups"],{})
+        self.assertEqual(fallback["candidates"][0]["candidate"],"8.20.0-2~bpo13+1")
+        duplicate=b.parse_version_rounds("@@VERSIONROUND\t1\n"+first+"@@VERSIONROUND\t2\n"+first,inventory,findings)
+        self.assertEqual(duplicate["alternative_catalogs"][0]["fallback_blocked_groups"]["curl"],"alternative_identity_or_order_unverified")
+        start=second.index("@@PACKAGE\tlibcurl4t64:amd64")
+        end=second.index("@@ENDPACKAGE\n",start)+len("@@ENDPACKAGE\n")
+        incomplete=second[:start]+second[end:]
+        incomplete="\n".join(line for line in incomplete.splitlines() if not line.startswith("Inst libcurl4t64:amd64"))+"\n"
+        incomplete=incomplete.replace("2 upgraded","1 upgraded")
+        result=b.parse_version_rounds("@@VERSIONROUND\t1\n"+first+"@@VERSIONROUND\t2\n"+incomplete,inventory,findings)
+        self.assertEqual(result["alternative_catalogs"][0]["fallback_blocked_groups"]["curl"],"incomplete_source_group")
+        with self.assertRaises(ValueError):
+            b.parse_version_rounds("@@VERSIONROUND\t1\n"+first,inventory,findings)
