@@ -674,7 +674,7 @@ def create_diff(pipeline_id: str, original_scan_id: str, patched_scan_id: str) -
         if (str(original_record["pipeline_id"]) != pipeline_id or str(patched_record["pipeline_id"]) != pipeline_id
                 or original_record["phase"] != "original" or patched_record["phase"] != "patched"):
             raise RuntimeError("SCAN_EVIDENCE_INVALID: Scan phases or pipeline do not match")
-        expected = conn.execute("SELECT local_image_id FROM patch_runs WHERE pipeline_id=%s AND source_scan_id=%s AND local_image_ref=%s AND status='success' ORDER BY started_at DESC LIMIT 1",
+        expected = conn.execute("SELECT local_image_id, execution_evidence FROM patch_runs WHERE pipeline_id=%s AND source_scan_id=%s AND local_image_ref=%s AND status='success' ORDER BY started_at DESC LIMIT 1",
                                 (pipeline_id, original_scan_id, patched_record["image_ref"])).fetchone()
         if not expected or expected["local_image_id"] != patched_record["raw_report"]["_appsec"]["image_id"]:
             raise RuntimeError("SCAN_EVIDENCE_INVALID: Rescan does not match the prepared patch")
@@ -685,6 +685,18 @@ def create_diff(pipeline_id: str, original_scan_id: str, patched_scan_id: str) -
             from psycopg.types.json import Jsonb
             comparison=independent_scan.compare(a,b)
             conn.execute("UPDATE scan_runs SET raw_report=jsonb_set(raw_report,'{_appsec,independent_comparison}',%s,true) WHERE id=%s",(Jsonb(comparison),patched_scan_id))
+        original_evidence=original_record["raw_report"]["_appsec"]
+        if "fix_discovery" in original_evidence and (original_record["raw_report"].get("Metadata",{}).get("OS") or {}).get("Family")=="debian":
+            from . import evidence_reconciliation
+            from psycopg.types.json import Jsonb
+            try:
+                assessment=evidence_reconciliation.reconcile(original_record,patched_record,expected.get("execution_evidence") or {})
+            except (ValueError,TypeError,KeyError,AttributeError,OSError,RuntimeError,subprocess.SubprocessError) as exc:
+                from .workflow_control import StopRequested
+                if isinstance(exc,StopRequested):
+                    raise
+                assessment={"status":"unavailable","message":"Advisory reconciliation incomplete; raw scanner evidence retained","publication_authorized":False}
+            conn.execute("UPDATE scan_runs SET raw_report=jsonb_set(raw_report,'{_appsec,evidence_reconciliation}',%s,true) WHERE id=%s",(Jsonb(assessment),patched_scan_id))
         from .finding_comparison import compare_findings, stored_finding
         groups = {"Fixed": [], "Remaining": [], "Introduced": []}
         for old, new, state in compare_findings(original_record, patched_record, True, include_low=True):

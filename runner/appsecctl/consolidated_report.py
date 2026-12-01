@@ -247,6 +247,26 @@ def source_correlation_section(original, patched, verified_pair):
     return html+'</tbody></table></div></section>'
 
 
+def evidence_reconciliation_section(patched, verified_pair):
+    if not verified_pair or not patched:
+        return ""
+    record=((patched.get("raw_report") or {}).get("_appsec") or {}).get("evidence_reconciliation")
+    if not record:
+        return ""
+    html='<section><h2>Advisory evidence reconciliation</h2><p class="muted">Captured original vendor evidence compared with final binary/source inventory. Findings are not suppressed and thresholds are not verified fixes.</p>'
+    html+='<p>Status: '+e(record.get("status"))+' · Vendor snapshot SHA256: '+e(record.get("snapshot_sha256"))+'</p>'
+    if record.get("status")!="observed":
+        return html+'<p>'+e(record.get("message"))+'</p></section>'
+    html+='<table><thead><tr><th>Assessment</th><th>Binary/advisory identities</th></tr></thead><tbody>'
+    for status,count in sorted((record.get("assessment_counts") or {}).items()):
+        html+='<tr><td>'+e(status)+'</td><td>'+e(count)+'</td></tr>'
+    html+='</tbody></table><details><summary>Per-finding evidence (all severities)</summary><div class="table-scroll"><table><thead><tr><th>Package</th><th>Advisory</th><th>Before / after occurrences</th><th>Before source version</th><th>After source version</th><th>Release thresholds</th><th>Assessment</th><th>Archive identity verified</th></tr></thead><tbody>'
+    for row in record.get("rows") or []:
+        thresholds=", ".join(str(t["release"])+" "+str(t["fixed_source_version"])+(" (met)" if t["threshold_met"] else " (not met)") for t in row.get("thresholds") or [])
+        html+='<tr>'+"".join('<td>'+e(v)+'</td>' for v in (row["package"],row["id"],str(row["before_occurrences"])+" / "+str(row["after_occurrences"]),row.get("before_source_version"),row.get("after_source_version"),thresholds or "—",row["assessment"],row.get("installed_archive_identity_verified")))+'</tr>'
+    return html+'</tbody></table></div></details><p class="muted">Repository origin and patch content remain unverified. No automatic publication or VEX.</p></section>'
+
+
 def remediation_section(result):
     if result["status"] != "original_verified":
         return '<section><h2>Remediation coverage</h2><p class="muted">Verified original evidence unavailable; coverage cannot be measured.</p></section>'
@@ -440,7 +460,7 @@ def render(resource_id: str, payload: dict[str, Any]) -> str:
         ('<p class="muted">Coverage unknown: ' + e(states["Coverage unknown"]) + ' displayed original findings; do not treat them as fixed.</p>' if states["Coverage unknown"] else "") + "</section>" +
         '<section><div class="section-title"><h2>Post-fix recommendation</h2><p>Advisory only — never a pass/fail gate</p></div>'
         + recommendation + "</section>" +
-        fleet_section(original, exec_evidence) + source_correlation_section(original, patched, verified_pair) + independent_section(a,b) + remediation_section(remediation) + plan_section(payload, verified_pair) +
+        fleet_section(original, exec_evidence) + source_correlation_section(original, patched, verified_pair) + evidence_reconciliation_section(patched, verified_pair) + independent_section(a,b) + remediation_section(remediation) + plan_section(payload, verified_pair) +
         ('<section><h2>Execution diagnostics</h2>' + "".join(errors) + "</section>" if errors else "") +
         '<section><div class="section-title"><h2>Evidence, without the clutter</h2>'
         '<p>Full unified finding table. Raw Trivy JSON and SBOM retain LOW.</p></div>' +
