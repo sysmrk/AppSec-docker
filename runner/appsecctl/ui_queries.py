@@ -173,8 +173,12 @@ def pipeline_details(conn, pipeline_id: str) -> dict[str, Any]:
     scans = _rows(conn,
         """SELECT id, phase, image_ref, status, critical_count, high_count,
                   medium_count, low_count, unknown_count, started_at, finished_at, error_message,
-                  raw_report->'_appsec' AS evidence
+                  raw_report
            FROM scan_runs WHERE pipeline_id = %s ORDER BY started_at ASC""", (pid,))
+    from .finding_comparison import report_metrics
+    for scan in scans:
+        scan["finding_metrics"]=report_metrics(scan)
+        scan["evidence"]=(scan.pop("raw_report",None) or {}).get("_appsec")
     patches = _rows(conn,
         """SELECT id, source_scan_id, local_image_ref, local_image_id, patched_image_ref, publication_status, published_at, published_digest, status, started_at, finished_at, error_message,
                   execution_evidence->>'strategy' AS strategy,
@@ -199,7 +203,7 @@ def pipeline_details(conn, pipeline_id: str) -> dict[str, Any]:
             linked = any(p["status"] == "success" and p["source_scan_id"] == before["id"]
                          and p["local_image_ref"] == after["image_ref"] and p["local_image_id"] == new_id for p in patches)
             if linked and old_id != new_id:
-                counts = Counter(state for _, _, state in compare_findings(before, after, True))
+                counts = Counter(state for _, _, state in compare_findings(before, after, True, include_low=True))
                 diff.update(report_fixed_count=counts["Fixed"], report_introduced_count=counts["Introduced"],
                             report_remaining_count=counts["Remaining"], coverage_unknown_count=counts["Coverage unknown"])
     policies = _rows(conn,

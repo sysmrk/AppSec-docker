@@ -101,3 +101,21 @@ class OptimizationReportTests(unittest.TestCase):
         self.assertIn("individual candidate findings were not retained",html)
         self.assertIn("publication not authorized",html)
         self.assertNotIn("Recommended for publication</strong>",html)
+
+    def test_summary_is_raw_all_severity_and_never_uses_stale_counters(self):
+        from test_remediation_audit import payload
+        from appsecctl.finding_comparison import report_metrics
+        p=payload()
+        p["scans"][0]["high_count"]=999
+        metrics=report_metrics(p["scans"][0])
+        self.assertEqual(metrics["total"],4)
+        self.assertEqual(metrics["severity"]["LOW"],1)
+        self.assertEqual(metrics["unique_advisory_ids"],4)
+        html=render("pipeline",p)
+        self.assertIn("<span>Initial scan</span><strong>4</strong>",html)
+        self.assertIn("<span>After patch</span><strong>3</strong>",html)
+        self.assertIn("<span>Net count reduction</span><strong>1</strong>",html)
+        self.assertIn("LOW-only finding details (1)",html)
+        self.assertNotIn("<strong>999</strong>",html)
+        p["scans"][1]["status"]="failed"
+        self.assertIn("<span>After patch</span><strong>—</strong>",render("pipeline",p))

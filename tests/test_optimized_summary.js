@@ -36,12 +36,12 @@ const unknown=render({scans:[original],optimization:{...optimized,result:{...opt
 assert.deepEqual(values(unknown,"phase-count"),["452","—"]);
 const patch={phase:"patched",status:"success",id:"patched",image_ref:"local:patch",critical_count:1,high_count:65,medium_count:120,low_count:170,unknown_count:40,evidence:{verified:true,image_id:"intermediate",scope:"os,library"}};
 const combined=render({scans:[original,patch],patches:[{status:"success"}],optimization:optimized});
-assert.deepEqual(values(combined,"phase-count"),["452","352","272","226"]);
+assert.deepEqual(values(combined,"phase-count"),["452","352","452","396"]);
 assert.equal(all(combined,x=>x.tag==="details"&&x.children[0]?.value==="Intermediate Copa evidence (optional)").length,1);
 const plain=render({scans:[original,patch],patches:[{status:"success"}]});
-assert.deepEqual(values(plain,"phase-count"),["272","226"]);
+assert.deepEqual(values(plain,"phase-count"),["452","396"]);
 const pending=render({scans:[original],optimization:{state:"building"}});
-assert.deepEqual(values(pending,"phase-count"),["272","—"]);
+assert.deepEqual(values(pending,"phase-count"),["452","—"]);
 console.log("Optimized final scan cards, zero/unknown counts and separate Copa evidence verified.");
 
 const diff={original_scan_id:"original",patched_scan_id:"patched",fixed_count:99};
@@ -49,3 +49,7 @@ const unchecked=render({scans:[original,patch],diffs:[diff]});
 assert.equal(all(unchecked,x=>x.className.includes("change-metric ")).length,0);
 const checked=render({scans:[original,patch],diffs:[{...diff,report_fixed_count:3,report_remaining_count:4,report_introduced_count:0,coverage_unknown_count:2}]});
 assert.equal(all(checked,x=>x.value.includes("2 findings could not be compared")).length,1);
+
+const rawMetrics=render({scans:[{...original,high_count:999,finding_metrics:{total:465,severity:{CRITICAL:1,HIGH:71,MEDIUM:133,LOW:182,UNKNOWN:78},unique_advisory_ids:239}},{...patch,finding_metrics:{total:462,severity:{CRITICAL:1,HIGH:70,MEDIUM:133,LOW:182,UNKNOWN:76},unique_advisory_ids:237}}],diffs:[{...diff,report_fixed_count:3,report_remaining_count:462,report_introduced_count:0,coverage_unknown_count:0}]});
+assert.deepEqual(values(rawMetrics,"phase-count"),["465","462"]);
+assert.equal(all(rawMetrics,x=>x.value.includes("Net count reduction (0.65%)")).length,1);

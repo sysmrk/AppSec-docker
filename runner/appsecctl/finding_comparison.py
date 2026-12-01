@@ -1,5 +1,5 @@
 """Match finding occurrences across comparable image scans."""
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 
 from .remediation_audit import index as remediation_index
 from .scan_evidence import stable_target
@@ -31,6 +31,20 @@ def findings(scan: dict | None) -> list[dict]:
                 "target": target.get("Target"),
             })
     return result
+
+
+def report_metrics(scan):
+    """Single all-severity source of truth; never infer zero from absent evidence."""
+    from .remediation_audit import verified
+    if not verified(scan):
+        return None
+    entries=findings(scan)
+    levels=("CRITICAL","HIGH","MEDIUM","LOW","UNKNOWN")
+    counts=Counter(v["severity"] if v["severity"] in levels else "UNKNOWN" for v in entries)
+    severity={s:counts[s] for s in levels}
+    return {"total":len(entries),"severity":severity,
+            "unique_advisory_ids":len({v["cve"] for v in entries}),
+            "scope":"all_severities","source":"verified_raw_trivy_report"}
 
 
 def normalized_target(cls, name):

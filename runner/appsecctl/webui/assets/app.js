@@ -390,14 +390,19 @@
     }
     const block = section(parent, optimized?"Copa patch evidence (separate from optimized candidate)":"Initial scan vs post-fix scan");
     block.classList.add("unified-summary");
+    const scanTotal=scan=>scan?.finding_metrics?.total ?? (scan && !Object.prototype.hasOwnProperty.call(scan,"finding_metrics") &&
+      scan.evidence?.verified && ["critical_count","high_count","medium_count","low_count","unknown_count"].every(k=>Number.isInteger(scan[k])) ?
+      ["critical_count","high_count","medium_count","low_count","unknown_count"].reduce((n,k)=>n+scan[k],0):null);
+    const severityCount=(scan,key)=>scan?.finding_metrics?.severity?.[key.replace("_count","").toUpperCase()] ??
+      (scanTotal(scan)!=null?scan?.[key]??null:null);
     const phases = node("div", "scan-phases");
     [["01 · INITIAL SCAN", old], ["02 · AFTER PATCH", after]].forEach(([name, scan], i) => {
       const card = node("article", "scan-phase-card " + (i ? "phase-after" : "phase-before"));
       card.appendChild(node("span", "phase-label", name));
       card.appendChild(node("strong", "phase-count",
-        scan ? ["critical_count", "high_count", "medium_count", "unknown_count"].reduce((n,k)=>n+Number(scan[k]||0),0) : "—"));
+        scanTotal(scan) ?? "—"));
       const record=i?finalRecord:originalRecord;
-      card.appendChild(node("small", "", scan ? (scan.evidence?.verified ? "OS + application CVEs · LOW excluded" : "Legacy scan · scope/identity not verified") :
+      card.appendChild(node("small", "", scan ? (scan.evidence?.verified ? (scanTotal(scan)!=null?"OS + application findings · all severities":"Scan evidence incomplete · counts unavailable") : "Legacy scan · scope/identity not verified") :
         record?.status === "failed" ? "Scan failed · results unavailable" :
         record?.status === "running" ? "Scan running · results pending" : "Not scanned yet · no result available"));
       if (scan) {
@@ -413,22 +418,22 @@
     const rows = node("div", "severity-graph"), palette = {
       CRITICAL: "#d74466", HIGH: "#ec8c43", MEDIUM: "#d6aa38", LOW: "#2aa88a", UNKNOWN: "#8894a8"
     };
-    const sev = [["CRITICAL","critical_count"],["HIGH","high_count"],["MEDIUM","medium_count"],["UNKNOWN","unknown_count"]];
-    const scale = Math.max(1, ...sev.flatMap(([,key])=>[Number(old?.[key]||0),Number(after?.[key]||0)]));
+    const sev = [["CRITICAL","critical_count"],["HIGH","high_count"],["MEDIUM","medium_count"],["LOW","low_count"],["UNKNOWN","unknown_count"]];
+    const scale = Math.max(1, ...sev.flatMap(([,key])=>[severityCount(old,key)??0,severityCount(after,key)??0]));
     for (const [name, key] of sev) {
       const wrap = node("div", "severity-graph-row"), values = node("div", "severity-values");
       const chart = node("div", "severity-chart");
       wrap.appendChild(node("strong", "severity-name", name));
       for (const [phase,scan] of [["before",old],["after",after]]) {
         const lane=node("div","severity-track"),bar=node("div","severity-fill "+phase);
-        const n=Number(scan?.[key]||0);
+        const n=severityCount(scan,key)??0;
         bar.style.width=(n?Math.max(2,n/scale*100):0)+"%";
         bar.style.backgroundColor=palette[name];
         lane.appendChild(bar);chart.appendChild(lane);
       }
-      values.appendChild(node("strong","",old?String(old[key]||0):"—"));
+      values.appendChild(node("strong","",severityCount(old,key)??"—"));
       values.appendChild(node("span","","→"));
-      values.appendChild(node("strong","",after?String(after[key]||0):"—"));
+      values.appendChild(node("strong","",severityCount(after,key)??"—"));
       wrap.appendChild(chart);wrap.appendChild(values);rows.appendChild(wrap);
     }
     block.appendChild(node("p","info-note","Top bar: original scan · Bottom bar: post-patch scan. Same scale for all severities."));
@@ -439,7 +444,14 @@
         const item=node("article","change-metric "+kind);
         item.appendChild(node("strong","",count));item.appendChild(node("span","",label));changes.appendChild(item);
       }
+      const beforeTotal=scanTotal(old),afterTotal=scanTotal(after);
+      if(beforeTotal!=null&&afterTotal!=null){
+        const net=beforeTotal-afterTotal;
+        const item=node("article","change-metric");
+        item.appendChild(node("strong","",net));item.appendChild(node("span","","Net count reduction"+(beforeTotal?" ("+(100*net/beforeTotal).toFixed(2)+"%)":"")));changes.appendChild(item);
+      }
       block.appendChild(changes);
+      if(old?.finding_metrics&&after?.finding_metrics)block.appendChild(node("p","info-note","Unique advisory IDs: "+old.finding_metrics.unique_advisory_ids+" → "+after.finding_metrics.unique_advisory_ids+" · not package finding counts."));
       if(diff.coverage_unknown_count) block.appendChild(node("p","info-note","Missing target inventory · "+diff.coverage_unknown_count+" findings could not be compared."));
     } else {
       block.appendChild(node("p","info-note",optimized?"No separate Copa rescan was recorded. The final optimized comparison is shown above.":"No post-fix comparison yet. This remains pending until an actual patched rescan completes."));

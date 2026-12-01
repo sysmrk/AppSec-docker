@@ -8,7 +8,7 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 from collections import defaultdict, Counter
-from .finding_comparison import compare_findings, findings, normalized_target
+from .finding_comparison import compare_findings, findings, normalized_target, report_metrics
 from . import package_versions, source_correlation
 from .remediation_audit import analyze as analyze_remediation
 from .remediation_plan import build as build_remediation_plan, STRATEGIES
@@ -17,7 +17,8 @@ from .remediation_plan import build as build_remediation_plan, STRATEGIES
 SEVERITIES = (("CRITICAL", "critical_count", "#d94362"),
               ("HIGH", "high_count", "#ef923c"),
               ("MEDIUM", "medium_count", "#e5bd56"),
-               ("UNKNOWN", "unknown_count", "#8894a8"))
+              ("LOW", "low_count", "#2aa88a"),
+              ("UNKNOWN", "unknown_count", "#8894a8"))
 
 
 def e(value: Any) -> str:
@@ -41,15 +42,14 @@ def badge(value: str, kind: str) -> str:
 
 
 def bars(scans: list[dict], original: dict | None, patched: dict | None) -> str:
-    if not original or original.get("status") != "success":
-        return '<p class="muted">Original scan is missing or did not complete successfully; counts are unavailable.</p>'
-    if patched and patched.get("status") != "success":
-        patched = None
-    scale = max([number(s.get(field)) for s in scans if s.get("status") == "success" for _, field, _ in SEVERITIES] + [1])
+    before, after = report_metrics(original), report_metrics(patched)
+    if before is None:
+        return '<p class="muted">Original scan evidence is missing or unverified; counts are unavailable.</p>'
+    scale = max([v for m in (before,after) if m for v in m["severity"].values()] + [1])
     body = []
     for label, field, color in SEVERITIES:
-        old = number(original.get(field))
-        new = number(patched.get(field)) if patched else None
+        old = before["severity"][label]
+        new = after["severity"][label] if after else None
         old_width = max(1, round(old / scale * 100)) if old else 0
         new_width = max(1, round(new / scale * 100)) if new else 0
         body.append(
@@ -78,7 +78,7 @@ def unknown_detail(v):
     return "Unrated by Trivy. " + ("Vendor: " + ratings + ". " if ratings else "") + ("CVSS: " + ", ".join(scores) if scores else "No CVSS in scan evidence.")
 
 
-def comparison_table(rows, verified, patched=None):
+def comparison_table(rows, verified, patched=None, *, low_only=False):
     if not rows:
         return '<p class="muted">No recorded in-scope findings, or no verified results.</p>'
     body = []
@@ -98,10 +98,10 @@ def comparison_table(rows, verified, patched=None):
             + "<td>" + e(sev) + ("<small class=\"unknown-evidence\">" + e(details) + "</small>" if details else "") + "</td>"
             + "".join("<td>" + e(x) + "</td>" for x in (v["package"], old["installed"] if old else None,
                 installed_after, v["fixed"] or "No known fix", v["target"]))
-            + '<td><span class="finding-state ' + ("fixed" if state == "Fixed" else "pending-state") + '">' + e(state)
+            + '<td><span class="finding-state ' + ("fixed" if state == "Fixed" else "pending-state") + '">' + e("No longer detected" if state=="Fixed" else state)
             + '</span></td></tr>')
-    return ('<p class="muted">Fixed = no longer detected in a linked rescan with target inventory; not proof of remediation. Coverage unknown = target inventory missing. '
-            'LOW-only findings are excluded from this report view; raw evidence and policy counts are retained.</p>'
+    return ('<p class="muted">No longer detected (Fixed) = absent in a linked rescan with target inventory; not proof of remediation. Coverage unknown = target inventory missing. '
+            + ('LOW-only detail rows; included in all summary counts.' if low_only else 'LOW-only detail rows are available separately; included in all summary counts.') + '</p>'
             '<div class="table-scroll"><table><thead><tr><th>CVE / ID</th><th>Severity</th><th>Package</th>'
             '<th>Before</th><th>After</th><th>Vendor fix version</th><th>Target</th><th>Status</th>'
             '</tr></thead><tbody>' + "".join(body) + "</tbody></table></div>")
@@ -413,18 +413,21 @@ def render(resource_id: str, payload: dict[str, Any]) -> str:
         if (local_evidence.get("native_candidate") or {}).get("contains_version_only_steps"):
             advisory=("Local version-only candidate — security improvement unverified","neutral",
                       "One or more upgrades had unchanged scanner findings or incomplete upstream review. All remaining findings remain in scope. Publication is blocked.")
-    original_total = sum(number(original.get(field)) for _,field,_ in SEVERITIES) if original and original.get("status") == "success" else None
-    patched_total = sum(number(patched.get(field)) for _,field,_ in SEVERITIES) if patched and patched.get("status") == "success" else None
+    original_metrics, patched_metrics = report_metrics(original), report_metrics(patched)
+    original_total = original_metrics["total"] if original_metrics else None
+    patched_total = patched_metrics["total"] if patched_metrics else None
     value = lambda x: str(x) if x is not None else "—"
     metric = lambda label,count,note: '<div class="metric"><span>' + e(label) + '</span><strong>' + e(value(count)) + '</strong><small>' + e(note) + "</small></div>"
-    rows = compare_findings(original, patched, verified_pair)
+    rows = compare_findings(original, patched, verified_pair, include_low=True)
+    visible_rows = [row for row in rows if any(v and v["severity"]!="LOW" for v in row[:2])]
+    low_rows = [row for row in rows if not any(v and v["severity"]!="LOW" for v in row[:2])]
     if verified_pair and (a.get("trivy_version") != b.get("trivy_version") or a.get("trivy_info") != b.get("trivy_info")):
         comparison_warning = '<p class="muted">Scanner or database evidence changed between scans; finding differences may include feed changes.</p>'
     else:
         comparison_warning = ""
     states = Counter(row[2] for row in rows)
-    initial_rows = [old for old, new, state in rows if old and old["severity"] != "LOW"]
-    final_rows = [v for v in findings(patched) if v["severity"] != "LOW"] if verified_pair else []
+    initial_rows = [old for old, new, state in rows if old] if original_metrics else []
+    final_rows = findings(patched) if verified_pair else []
     initial_fixable = sum(bool(v["fixed"]) for v in initial_rows)
     from .scan_evidence import patch_eligibility
     eligibility = patch_eligibility(original)
@@ -434,17 +437,22 @@ def render(resource_id: str, payload: dict[str, Any]) -> str:
                         ' · Application without known fix: ' + e(eligibility["application_no_known_fix"]) +
                         '</p><p class="muted">' + e(eligibility["message"]) +
                         ' Eligibility counts include all severities.</p>')
-    removed_fixable = sum(bool(old["fixed"]) for old, new, state in rows if old and old["severity"] != "LOW" and state == "Fixed")
-    cards = (metric("Initial scan", original_total, "CRITICAL, HIGH, MEDIUM and UNKNOWN; LOW excluded")
-             + metric("After patch", patched_total, "Only real completed rescans")
-             + metric("No longer detected", states["Fixed"] if verified_pair else None, "In-scope findings, not proof of remediation")
-             + metric("Introduced", states["Introduced"] if verified_pair else None, "Newly detected in report scope"))
+    removed_fixable = sum(bool(old["fixed"]) for old, new, state in rows if old and state == "Fixed")
+    net = original_total-patched_total if verified_pair and original_total is not None and patched_total is not None else None
+    pct = f"{100*net/original_total:.2f}%" if net is not None and original_total else "—"
+    cards = (metric("Initial scan", original_total, "All severities, including LOW")
+             + metric("After patch", patched_total, "All severities; verified raw Trivy evidence")
+             + metric("No longer detected", states["Fixed"] if verified_pair else None, "Observed disappearance, not proof of remediation")
+             + metric("Introduced", states["Introduced"] if verified_pair else None, "All severity levels")
+             + metric("Net count reduction", net, pct + " · initial minus final; coverage loss may affect this")
+             + metric("Remaining matched", states["Remaining"] if verified_pair else None, "Occurrences matched in both scans")
+             + metric("Unique advisory IDs before", original_metrics["unique_advisory_ids"] if original_metrics else None, "Distinct IDs, including non-CVE advisories")
+             + metric("Unique advisory IDs after", patched_metrics["unique_advisory_ids"] if patched_metrics else None, "Distinct IDs, not package occurrences"))
     changes = ""
     if latest_diff:
         changes = ('<div class="changes">' +
-                   metric("Post-scan total", patched_total, "In-scope post-patch findings") +
-                   metric("Net count difference", (original_total - patched_total) if original_total is not None and patched_total is not None else None,
-                          "Initial minus final, LOW excluded") + "</div>")
+                   metric("Coverage unknown", states["Coverage unknown"], "Not counted as no longer detected") +
+                   metric("Reconciled final total", states["Remaining"]+states["Introduced"], "Matched remaining + introduced; all severities") + "</div>")
     elif not patched:
         from .scan_evidence import patch_eligibility
         eligibility = patch_eligibility(original)
@@ -508,13 +516,14 @@ def render(resource_id: str, payload: dict[str, Any]) -> str:
         fleet_section(original, exec_evidence) + source_correlation_section(original, patched, verified_pair) + evidence_reconciliation_section(patched, verified_pair) + independent_section(a,b) + remediation_section(remediation) + plan_section(payload, verified_pair) +
         ('<section><h2>Execution diagnostics</h2>' + "".join(errors) + "</section>" if errors else "") +
         '<section><div class="section-title"><h2>Evidence, without the clutter</h2>'
-        '<p>Full unified finding table. Raw Trivy JSON and SBOM retain LOW.</p></div>' +
+        '<p>Full unified finding table. All summary counts include LOW; LOW-only rows are collapsed separately.</p></div>' +
         eligibility_html + '<p>Known fix before: ' + e(initial_fixable) + ' · No known fix before: ' + e(len(initial_rows)-initial_fixable) +
         ' · Known-fix findings no longer detected: ' + e(removed_fixable if verified_pair else None) +
         ' · Remaining with a known fix: ' + e(sum(bool(v["fixed"]) for v in final_rows) if verified_pair else None) +
         ' · Known-fix disappearance rate: ' + e(str(round(removed_fixable/initial_fixable*100, 2)) + "%" if verified_pair and initial_fixable and not states["Coverage unknown"] else None) + '</p>' +
         '<p class="muted">UNKNOWN means Trivy did not assign a severity, not that the finding is harmless. Review vendor ratings/CVSS and advisory IDs; no automatic downgrade.</p>' +
-        comparison_table(rows, verified_pair, patched) + "</section>" +
+        comparison_table(visible_rows, verified_pair, patched) +
+        ('<details><summary>LOW-only finding details ('+e(len(low_rows))+')</summary>'+comparison_table(low_rows, verified_pair, patched,low_only=True)+'</details>' if low_rows else "") + "</section>" +
         '<section><h2>Package Upgrade Summary</h2>' + package_upgrades(original, patched, verified_pair, rows) + '</section>' +
         '<footer>Based on persisted Trivy findings. An absent or failed rescan is never reported as zero vulnerabilities. '
         'A recommendation is not a guarantee of security. Generated by AppSec Control Center.</footer>'
