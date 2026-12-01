@@ -218,7 +218,11 @@ def parse_plan(output,before):
         updates[name]={"before":f'{a["epoch"]}:{a["version"]}-{a["release"]}',"after":f'{b["epoch"]}:{b["version"]}-{b["release"]}',"identity":b,"filename":filename,"repo":row["repo"]}
     return updates
 
-def stage(image,kind,dest,before):
+def stage(image,kind,dest,before,*,repositories=None):
+    allowed=apt.package_mirrors.rpm(kind,REPOS[kind])
+    repositories=repositories or next(iter(allowed.values()))
+    if repositories not in allowed.values():
+        raise ValueError("RPM repository not allowed in active region")
     name="appsec-rpm-stage-"+uuid4().hex
     script=r'''
 set -eu
@@ -230,7 +234,7 @@ exec /usr/bin/python3 -c "$4" "$1" "$2" "$3"
     try:
         apt.run(["docker","create","--name",name,"--pull=never","--user","0:0",
                  "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","2g",
-                 "--entrypoint","/bin/sh",image,"-ec",script,"stage",kind,*REPOS[kind],STAGE],60)
+                 "--entrypoint","/bin/sh",image,"-ec",script,"stage",kind,*repositories,STAGE],60)
         output=apt.run(["docker","start","-a",name],600)
         if apt.run(["docker","inspect","--format","{{.State.ExitCode}}",name]).strip()!="0":
             raise ValueError("RPM staging failed")
@@ -299,9 +303,11 @@ def build(image,report,root=ROOT):
             ctx=Path(tmp)
             rpms=ctx/"archives";rpms.mkdir()
             job_watch.emit("rpm_plan")
-            updates,scope=stage(image,kind,rpms,before)
+            staged,provider,repositories,attempts=apt.package_mirrors.try_ordered(
+                apt.package_mirrors.rpm(kind,REPOS[kind]),lambda name,urls:stage(image,kind,rpms,before,repositories=urls))
+            updates,scope=staged
             if not updates:
-                return None,{"backend":"native_rpm","status":"no_updates","distribution":kind,"publication_authorized":False}
+                return None,{"backend":"native_rpm","status":"no_updates","distribution":kind,"mirror":provider,"repositories":repositories,"mirror_attempts":attempts,"publication_authorized":False}
             archive_hashes=hashes(rpms,updates)
             keydir=ctx/"keys";keydir.mkdir()
             for n,data in keys.items(): (keydir/n).write_bytes(data)
@@ -323,7 +329,7 @@ def build(image,report,root=ROOT):
                 "sort /tmp/appsec-expected > \"$work/expected\"; test \"$(sha256sum \"$work/actual\" | cut -d' ' -f1)\" = \"$(sha256sum \"$work/expected\" | cut -d' ' -f1)\"; "
                 "rpm -U --test /tmp/appsec-rpm-archives/*.rpm; rpm -U /tmp/appsec-rpm-archives/*.rpm\n")
             data={"backend":"native_rpm","distribution":kind,"release":"9","image_id":image,"updates":updates,
-                  "key_policy_sha256":trust,"archives_sha256":archive_hashes,"repositories":REPOS[kind],"selection_scope":scope,"publication_authorized":False}
+                  "key_policy_sha256":trust,"archives_sha256":archive_hashes,"repositories":repositories,"mirror":provider,"mirror_attempts":attempts,"selection_scope":scope,"publication_authorized":False}
             data["plan_sha256"]=apt.plan_digest(data)
             if policy(kind,root)[0]!=trust: raise ValueError("RPM trust changed")
             apt.run(["docker","tag",image,tag])

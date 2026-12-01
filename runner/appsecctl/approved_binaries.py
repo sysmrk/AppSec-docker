@@ -201,6 +201,8 @@ def probe(image,row,inventory,root,findings=()):
 def discover(image,report,plan,root=ROOT):
     policy=root/"approved-binaries.json"
     result={"status":"not_configured","repositories":[],"automatic_selection_count":0,"publication_authorized":False}
+    if apt.package_mirrors.domestic():
+        return {**result,"status":"blocked_by_package_region","message":"External binary repositories are not enabled in the domestic-only profile"}
     if not policy.exists():
         return result
     try:

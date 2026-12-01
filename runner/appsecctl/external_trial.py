@@ -11,7 +11,7 @@ from . import native_apt, independent_scan, fix_discovery as vendor, job_watch
 from .workflow_control import StopRequested
 
 def enabled():
-    return os.getenv("APPSEC_V4_EXTERNAL_TRIAL","false").lower()=="true"
+    return not apt.package_mirrors.domestic() and os.getenv("APPSEC_V4_EXTERNAL_TRIAL","false").lower()=="true"
 
 def select(plan,catalog):
     if catalog.get("status")!="completed" or not ab.DIGEST.fullmatch(catalog.get("policy_sha256") or ""):
