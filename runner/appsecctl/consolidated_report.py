@@ -9,7 +9,7 @@ from html import escape
 from typing import Any
 from collections import defaultdict, Counter
 from .finding_comparison import compare_findings, findings, normalized_target
-from . import package_versions
+from . import package_versions, source_correlation
 from .remediation_audit import analyze as analyze_remediation
 from .remediation_plan import build as build_remediation_plan, STRATEGIES
 
@@ -200,6 +200,14 @@ def fleet_section(original, execution):
     if trial:
         binary_html+='<h3>Local Backports trial</h3><p>'+e(trial.get("status"))+' · '+e(trial.get("source"))+' · '+e(trial.get("message"))+'</p>'
         binary_html+='<p>Incremental reduction: Trivy '+e(trial.get("trivy_net_reduction"))+' · Grype '+e(trial.get("grype_net_reduction"))+' · Blockers: '+e(", ".join(trial.get("blockers") or []) or "—")+'</p>'
+        for attempt in trial.get("attempts") or []:
+            binary_html+='<p>Attempt: '+e(attempt.get("source"))+' · '+e(attempt.get("status"))+' · '+e(attempt.get("message"))+' · Blockers: '+e(", ".join(attempt.get("blockers") or []) or "—")+'</p>'
+    records=(execution.get("native_candidate") or {}).get("package_provenance") or {}
+    if records:
+        binary_html+='<h3>Archive and installed package identity</h3><p class="muted">Exact package/archive identity, not proof of repository origin or CVE remediation.</p><div class="table-scroll"><table><thead><tr><th>Binary</th><th>Version</th><th>Architecture</th><th>Source</th><th>Source version</th><th>SHA256</th><th>Approved index digest matched</th><th>Installed identity verified</th></tr></thead><tbody>'
+        for name,row in sorted(records.items()):
+            binary_html+='<tr>'+"".join('<td>'+e(v)+'</td>' for v in (name,row.get("binary_version"),row.get("architecture"),row.get("source_package"),row.get("source_version"),row.get("archive_sha256"),row.get("approved_index_digest_matched"),row.get("installed_identity_verified")))+'</tr>'
+        binary_html+='</tbody></table></div>'
     external_trial=plan.get("external_trial") or {}
     if external_trial:
         binary_html+='<h3>Local external binary trial</h3><p>'+e(external_trial.get("status"))+' · '+e(external_trial.get("repository_id"))+' · '+e(external_trial.get("source"))+' · '+e(external_trial.get("message"))+'</p>'
@@ -214,6 +222,23 @@ def fleet_section(original, execution):
             +binary_html+
             '<p class="muted">Source leads are not installed fixes. Stable/security/updates and explicitly authorized local Backports trials. No package removal or custom compilation. '
             'A local test candidate is not authorized for publication. Workload tests remain required.</p></section>')
+
+
+def source_correlation_section(original, patched, verified_pair):
+    if not verified_pair:
+        return ""
+    result=source_correlation.compare(original["raw_report"],patched["raw_report"])
+    if result["status"]=="unavailable":
+        return ""
+    html=('<section><h2>Debian source and binary correlation</h2><p class="muted">Observational counts, not verified fixes. Source migrations, new binary occurrences and missing source mappings remain visible.</p>'
+          '<p>Mapping status: '+e(result["status"])+' · Binary finding occurrences: '+e(result["before_binary_occurrences"])+' → '+e(result["after_binary_occurrences"])+' · Unique advisory IDs: '+e(result["before_unique_advisory_ids"])+' → '+e(result["after_unique_advisory_ids"])+' · Source/advisory pairs: '+e(result["before_source_advisory_pairs"])+' → '+e(result["after_source_advisory_pairs"])+'</p>'
+          '<p>New advisory IDs: '+e(", ".join(result["new_advisory_ids"]) or "—")+' · New binary occurrences of existing advisory IDs: '+e(result["new_binary_occurrences_existing_advisory"])+' · Unmapped occurrences: '+e(result["before_unmapped_occurrences"])+' → '+e(result["after_unmapped_occurrences"])+'</p>')
+    for row in result["source_migrations"]:
+        html+='<p>Source migration: '+e(row["binary_package"])+' · '+e(row["before_source"])+' → '+e(row["after_source"])+'</p>'
+    html+='<div class="table-scroll"><table><thead><tr><th>Source package</th><th>Before occurrences</th><th>After occurrences</th><th>Before advisory IDs</th><th>After advisory IDs</th><th>No longer observed IDs (not verified fixed)</th><th>Newly observed IDs</th></tr></thead><tbody>'
+    for row in result["sources"]:
+        html+='<tr>'+"".join('<td>'+e(v)+'</td>' for v in (row["source_package"],row["before_occurrences"],row["after_occurrences"],row["before_advisory_ids"],row["after_advisory_ids"],", ".join(row["no_longer_observed_ids"]),", ".join(row["newly_observed_ids"])))+'</tr>'
+    return html+'</tbody></table></div></section>'
 
 
 def remediation_section(result):
@@ -409,7 +434,7 @@ def render(resource_id: str, payload: dict[str, Any]) -> str:
         ('<p class="muted">Coverage unknown: ' + e(states["Coverage unknown"]) + ' displayed original findings; do not treat them as fixed.</p>' if states["Coverage unknown"] else "") + "</section>" +
         '<section><div class="section-title"><h2>Post-fix recommendation</h2><p>Advisory only — never a pass/fail gate</p></div>'
         + recommendation + "</section>" +
-        fleet_section(original, exec_evidence) + independent_section(a,b) + remediation_section(remediation) + plan_section(payload, verified_pair) +
+        fleet_section(original, exec_evidence) + source_correlation_section(original, patched, verified_pair) + independent_section(a,b) + remediation_section(remediation) + plan_section(payload, verified_pair) +
         ('<section><h2>Execution diagnostics</h2>' + "".join(errors) + "</section>" if errors else "") +
         '<section><div class="section-title"><h2>Evidence, without the clutter</h2>'
         '<p>Full unified finding table. Raw Trivy JSON and SBOM retain LOW.</p></div>' +

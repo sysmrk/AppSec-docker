@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from appsecctl import backport_trial as t
 
 class TrialTests(unittest.TestCase):
@@ -19,3 +20,21 @@ class TrialTests(unittest.TestCase):
         self.assertIn("apt-get download",s)
         with self.assertRaises(ValueError):
             t.archive_script("sid")
+
+    def test_fallback_is_bounded_and_stops_at_accepted_candidate(self):
+        plan={"mirror":"tuna"}
+        stable={"candidate":"stable"}
+        selected={"candidate":"new"}
+        groups=[{"source":str(i)} for i in range(6)]
+        rejected={"status":"rejected","source":"0","blockers":["no_incremental_reduction"]}
+        accepted={"status":"selected_local_candidate","source":"1"}
+        with patch.object(t,"enabled",return_value=True),patch.object(t.independent_scan,"enabled",return_value=True),patch.object(t,"ranked_candidates",return_value=groups),patch.object(t.job_watch,"checkpoint"),patch.object(t,"_attempt_one",side_effect=[(stable,rejected),(selected,accepted)]) as attempt:
+            candidate,result=t.attempt(plan,{}, {},stable,["tuna"])
+        self.assertIs(candidate,selected)
+        self.assertEqual(attempt.call_count,2)
+        self.assertEqual(len(result["attempts"]),2)
+        with patch.object(t,"enabled",return_value=True),patch.object(t.independent_scan,"enabled",return_value=True),patch.object(t,"ranked_candidates",return_value=groups),patch.object(t.job_watch,"checkpoint"),patch.object(t,"_attempt_one",return_value=(stable,rejected)) as attempt:
+            candidate,result=t.attempt(plan,{}, {},stable,["tuna"])
+        self.assertIs(candidate,stable)
+        self.assertEqual(attempt.call_count,t.MAX_TRIALS)
+        self.assertEqual(result["eligible_groups"],6)

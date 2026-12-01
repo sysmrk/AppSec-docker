@@ -156,7 +156,8 @@ def attempt(plan,report,catalog,stable,authorized):
         incremental["plan_sha256"]=apt.plan_digest(incremental)
         job_watch.emit("external_trial")
         trial=native_apt._build_exact(incremental,generic=True,downloader=lambda image,updates,dest:download(image,updates,dest,chosen),
-                                     required_hashes=incremental["external_archive_sha256"])
+                                     required_hashes=incremental["external_archive_sha256"],
+                                     required_archive_sha256={c["package"]:c["sha256"] for c in chosen["rows"]})
         from .optimization import offline_compare
         reports,hashes,scanner=offline_compare([baseline,trial["candidate_image_id"]],report["_appsec"]["scanner_image"])
         a,_,_=independent_scan.scan(baseline,reports[0]["raw_report"])

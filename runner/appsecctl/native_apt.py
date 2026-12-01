@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 from uuid import uuid4
 
-from . import apt_optimization as apt, apt_repository_review as repo, remediation_audit as audit
+from . import apt_optimization as apt, apt_repository_review as repo, remediation_audit as audit, apt_provenance
 
 SCHEMA="appsec.native-apt-plan/v1"
 VERSION=re.compile(r"[0-9][A-Za-z0-9.+:~\-]{0,191}")
@@ -148,7 +148,7 @@ def build(plan_data,report,approved,authorized_mirrors,*,generic=False):
     return _build_exact(plan_data, generic=generic)
 
 
-def _build_exact(plan_data, *, generic=False, archive_script=None, required_hashes=(), downloader=None):
+def _build_exact(plan_data, *, generic=False, archive_script=None, required_hashes=(), downloader=None, required_archive_sha256=None):
     """Internal exact transaction builder; callers must validate authorization."""
     image=plan_data["image_id"]
     approved=plan_data["plan_sha256"]
@@ -171,6 +171,7 @@ def _build_exact(plan_data, *, generic=False, archive_script=None, required_hash
                 hashes=(download(image,plan_data["mirror"],plan_data["updates"],dest,script=archive_script) if archive_script else download(image,plan_data["mirror"],plan_data["updates"],dest))
             if not set(required_hashes)<=set(hashes.values()):
                 raise ValueError("Backports archive hash changed")
+            archive_records=apt_provenance.archive_manifest(dest,plan_data["updates"],hashes,apt.run,required_archive_sha256)
             # BuildKit bind mount keeps downloaded archives out of the final
             # layer. No network and no downloads while installing.
             # Validate every .deb name/version/arch before invoking dpkg.
@@ -223,10 +224,14 @@ def _build_exact(plan_data, *, generic=False, archive_script=None, required_hash
         actual={p:v["version"] for p,v in apt.inventory(candidate_id).items()}
         if actual!=expected:
             raise ValueError("Actual installed versions differ from approved upgrade")
+        installed_metadata=apt.container(candidate_id,
+            'fmt=$1; shift; dpkg-query -W -f="$fmt" "$@"',
+            [apt_provenance.INSTALLED_FORMAT,*sorted(archive_records)])
+        archive_records=apt_provenance.verify_installed(archive_records,installed_metadata)
         return {"schema":"appsec.native-apt-candidate/v1","status":"candidate_prepared",
                 "base_image_id":image,"candidate":output,"candidate_image_id":candidate_id,
                 "approved_plan_sha256":approved,"mirror":plan_data["mirror"],"updated_packages":plan_data["updates"],
-                "downloaded_archives_sha256":hashes,"rescan_required":True,
+                "downloaded_archives_sha256":hashes,"package_provenance":archive_records,"rescan_required":True,
                 "functional_test_passed":False,"publication_authorized":False,"historical_layers_removed":False}
     except BaseException:
         # Remove only the unique failed candidate alias, never the source.

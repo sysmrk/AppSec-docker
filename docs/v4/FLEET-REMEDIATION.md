@@ -358,3 +358,9 @@ migration 0025; workers reject stale host digests or revoked generations
 at authorization boundaries. Host key and advisory provisioning remains
 out-of-band and read-only, with no private signing keys or credentials.
 See ACCEPTANCE-TEST.md for revocation and multi-host caveats.
+
+### Adaptive remediation phase 1: archive identity and bounded fallback
+
+Native APT candidates now record per-archive package, architecture, binary and source versions, SHA256 and exact installed dpkg identity. Backports/external trials bind each approved index digest to the corresponding binary; the actual repository origin is not independently recorded yet. No advisory is marked fixed by this record. The HTML report adds separate Debian binary occurrence, unique advisory ID and source/advisory counts, source migrations and unmapped occurrences. These observations cannot authorize publication or suppress raw findings.
+
+Backports tries up to four eligible source groups in descending unique advisory-lead count, stopping at the first accepted local candidate. A rejected build or scan retains the stable baseline and proceeds to the next eligible group; attempt outcomes and gate blockers are recorded. The strict existing scanner and inventory gates remain unchanged. Dependency additions, mixed-release binaries, cross-source closure installation, verified upstream applicability and iterative accumulation of accepted candidates remain separate work. The initial benchmark does not establish workload or production readiness.

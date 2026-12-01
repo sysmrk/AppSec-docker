@@ -8,9 +8,11 @@ from . import independent_scan, remediation_audit as audit, candidate_review, jo
 def enabled():
     return os.getenv("APPSEC_V4_BACKPORT_TRIAL","false").lower()=="true"
 
-def select(plan,catalog):
+MAX_TRIALS = 4
+
+def ranked_candidates(plan,catalog):
     if catalog.get("status")!="completed" or not catalog.get("vendor_snapshot_sha256") or catalog.get("mirror")!=plan["mirror"]:
-        return None
+        return []
     groups={}
     for c in catalog.get("candidates") or []:
         groups.setdefault(c["installed_source"],[]).append(c)
@@ -31,13 +33,16 @@ def select(plan,catalog):
                or not vendor.ge(u["after"],u["before"]) or vendor.ge(u["before"],u["after"])
                for n,u in updates.items()):
             continue
-        leads=sum(len(c.get("threshold_leads") or []) for c in rows)
+        leads={v["id"] for c in rows for v in c.get("threshold_leads") or [] if v.get("id")}
         if leads:
-            ranked.append((-leads,source,updates,sorted(c["sha256"] for c in rows)))
-    if not ranked:
-        return None
-    _,source,updates,hashes=sorted(ranked,key=lambda x:(x[0],x[1]))[0]
-    return {"source":source,"updates":updates,"required_hashes":hashes}
+            ranked.append((-len(leads),source,updates,{c["package"]:c["sha256"] for c in rows}))
+    return [{"source":source,"updates":updates,"required_hashes":sorted(hashes.values()),
+             "archive_hashes":hashes,"unique_advisory_leads":-score}
+            for score,source,updates,hashes in sorted(ranked,key=lambda x:(x[0],x[1]))]
+
+def select(plan,catalog):
+    ranked=ranked_candidates(plan,catalog)
+    return ranked[0] if ranked else None
 
 def archive_script(release):
     if release not in ("bookworm","trixie"):
@@ -109,9 +114,20 @@ def attempt(plan,report,catalog,stable,authorized):
         return stable,{"status":"disabled"}
     if not independent_scan.enabled():
         return stable,{"status":"blocked","message":"Independent scanning required"}
-    chosen=select(plan,catalog)
-    if not chosen or plan["mirror"] not in authorized:
+    ranked=ranked_candidates(plan,catalog)
+    if not ranked or plan["mirror"] not in authorized:
         return stable,{"status":"not_attempted","message":"No eligible signed source group or approved mirror"}
+    attempts=[]
+    for chosen in ranked[:MAX_TRIALS]:
+        job_watch.checkpoint()
+        candidate,result=_attempt_one(plan,report,stable,chosen)
+        attempts.append(result)
+        if result["status"]=="selected_local_candidate":
+            return candidate,{**result,"attempts":attempts,"eligible_groups":len(ranked),"trial_limit":MAX_TRIALS}
+    return stable,{**attempts[-1],"attempts":attempts,"eligible_groups":len(ranked),
+                   "trial_limit":MAX_TRIALS,"message":"No attempted Backports group passed the local security gate"}
+
+def _attempt_one(plan,report,stable,chosen):
     combined={**plan,"updates":{**plan["updates"],**chosen["updates"]}}
     combined["plan_sha256"]=apt.plan_digest(combined)
     trial=None
@@ -120,7 +136,7 @@ def attempt(plan,report,catalog,stable,authorized):
         job_watch.emit("backport_trial")
         release=vendor.RELEASES[str(report["Metadata"]["OS"]["Name"]).split(".")[0]]
         trial=native_apt._build_exact(combined,generic=True,archive_script=archive_script(release),
-                                      required_hashes=chosen["required_hashes"])
+                                      required_hashes=chosen["required_hashes"],required_archive_sha256=chosen["archive_hashes"])
         baseline=stable["candidate_image_id"] if stable else plan["image_id"]
         from .optimization import offline_compare
         reports,hashes,scanner=offline_compare([baseline,trial["candidate_image_id"]],report["_appsec"]["scanner_image"])
