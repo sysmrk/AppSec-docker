@@ -168,6 +168,9 @@ def fleet_section(original, execution):
     if binary:
         binary_html=('<h3>Official Backports binary discovery</h3><p>'+e(binary.get("status"))+' · '+e(binary.get("suite"))+' · Candidates: '+e(binary.get("candidate_count"))+' · Automatic selections: '+e(binary.get("automatic_selection_count"))+'</p>'
                      '<p class="muted">'+e(binary.get("message"))+'</p><div class="table-scroll"><table><thead><tr><th>Package</th><th>Installed</th><th>Candidate</th><th>Source version</th><th>Archive SHA256</th><th>Dependency review</th><th>Threshold leads</th><th>Security review</th></tr></thead><tbody>'+binary_rows+'</tbody></table></div>')
+        scope=binary.get("version_target_summary") or {}
+        if scope:
+            binary_html+='<p>Version discovery: '+e(scope.get("matched_vulnerable_binaries"))+' vulnerable binaries matched · '+e(scope.get("binaries_with_no_fixed_version_findings"))+' with findings lacking FixedVersion · '+e(scope.get("matched_binaries_with_signed_candidate"))+' with signed newer candidates · '+e(scope.get("unmatched_finding_occurrences"))+' unmatched occurrences. FixedVersion is not a trial prerequisite.</p>'
         for source,sim in sorted((binary.get("simulations") or {}).items()):
             binary_html+='<p>'+e(source)+': '+e(sim.get("status"))+' · upgrades: '+e(sim.get("updates"))+' · additions: '+e(sim.get("additions"))+' · removals: '+e(sim.get("removals"))+(' · '+e(sim["reason"]) if sim.get("reason") else '')+'</p>'
             closure=sim.get("closure_review") or {}
@@ -208,6 +211,8 @@ def fleet_section(original, execution):
         binary_html+='<p>Incremental reduction: Trivy '+e(trial.get("trivy_net_reduction"))+' · Grype '+e(trial.get("grype_net_reduction"))+' · Blockers: '+e(", ".join(trial.get("blockers") or []) or "—")+'</p>'
         for attempt in trial.get("attempts") or []:
             binary_html+='<p>Attempt: '+e(attempt.get("source"))+' · '+e(attempt.get("status"))+' · '+e(attempt.get("message"))+' · Blockers: '+e(", ".join(attempt.get("blockers") or []) or "—")+'</p>'
+            for row in attempt.get("target_observations") or []:
+                binary_html+='<p>Trial package: '+e(row.get("package"))+' · '+e(row.get("before_version"))+' → '+e(row.get("candidate_version"))+' · Remaining raw advisory IDs: '+e(", ".join(row.get("remaining_advisory_ids") or []) or "—")+' · No longer reported (not verified fixed): '+e(", ".join(row.get("no_longer_reported_ids") or []) or "—")+' · Newly reported: '+e(", ".join(row.get("newly_reported_ids") or []) or "—")+'</p>'
     records=(execution.get("native_candidate") or {}).get("package_provenance") or {}
     if records:
         binary_html+='<h3>Archive and installed package identity</h3><p class="muted">Exact package/archive identity, not proof of repository origin or CVE remediation.</p><div class="table-scroll"><table><thead><tr><th>Binary</th><th>Version</th><th>Architecture</th><th>Source</th><th>Source version</th><th>SHA256</th><th>Approved index digest matched</th><th>Installed identity verified</th></tr></thead><tbody>'

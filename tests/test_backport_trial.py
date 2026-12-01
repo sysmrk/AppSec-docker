@@ -5,7 +5,7 @@ from appsecctl import backport_trial as t
 class TrialTests(unittest.TestCase):
     def test_select_and_reject(self):
         p={"mirror":"tuna","inventory":{"libtest":{"version":"1.0"}},"updates":{}}
-        row={"package":"libtest","installed_source":"test","source_package":"test","before":"1.0","candidate":"2.0~bpo13+1","status":"signed_binary_found","security_status":"unverified","sha256":"a"*64,"threshold_leads":[{"id":"CVE-test"}]}
+        row={"package":"libtest","installed_source":"test","source_package":"test","before":"1.0","candidate":"2.0~bpo13+1","status":"signed_binary_found","security_status":"unverified","sha256":"a"*64,"threshold_leads":[{"id":"CVE-test"}],"original_advisory_ids":["CVE-test"],"original_no_fixed_version_ids":["CVE-test"]}
         c={"status":"completed","mirror":"tuna","vendor_snapshot_sha256":"b"*64,"candidates":[row],"simulations":{"test":{"status":"existing_package_upgrades_only","changes":{"libtest":{"before":"1.0","after":"2.0~bpo13+1"}}}}}
         self.assertEqual(t.select(p,c)["source"],"test")
         row["security_status"]="UPSTREAM_REGRESSION_LEAD"
@@ -38,3 +38,18 @@ class TrialTests(unittest.TestCase):
         self.assertIs(candidate,stable)
         self.assertEqual(attempt.call_count,t.MAX_TRIALS)
         self.assertEqual(result["eligible_groups"],6)
+
+    def test_trial_does_not_require_fixed_version_or_tracker(self):
+        plan={"mirror":"tuna","inventory":{"libtest":{"version":"1.0"}},"updates":{}}
+        row={"package":"libtest","installed_source":"test","source_package":"test","before":"1.0",
+             "candidate":"2.0~bpo13+1","status":"signed_binary_found","security_status":"unverified",
+             "sha256":"a"*64,"threshold_leads":[],"original_advisory_ids":["CVE-2026-1234"],
+             "original_no_fixed_version_ids":["CVE-2026-1234"]}
+        catalog={"status":"completed","mirror":"tuna","candidates":[row],"simulations":{
+            "test":{"status":"existing_package_upgrades_only","changes":{"libtest":{"before":"1.0","after":"2.0~bpo13+1"}}}}}
+        selected=t.select(plan,catalog)
+        self.assertEqual(selected["source"],"test")
+        self.assertEqual(selected["unique_advisory_leads"],0)
+        self.assertEqual(selected["original_no_fixed_version_ids"],["CVE-2026-1234"])
+        row["original_advisory_ids"]=[]
+        self.assertIsNone(t.select(plan,catalog))

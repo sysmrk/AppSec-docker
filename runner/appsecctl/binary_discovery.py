@@ -11,7 +11,7 @@ import re
 import subprocess
 import time
 from uuid import uuid4
-from . import apt_optimization as apt, fix_discovery as vendor, native_apt, upstream_curl, job_watch, dependency_review
+from . import apt_optimization as apt, fix_discovery as vendor, native_apt, upstream_curl, job_watch, dependency_review, version_targets
 
 PROBE=r'''
 export LC_ALL=C
@@ -83,7 +83,7 @@ for name do
   printf '%s %s=%s\n' "$src" "$name" "$best" >> "$work/pins"
 done
 groups=0
-for src in $(awk '{print $1}' "$work/pins" | sort -u); do
+for src in $(awk '!seen[$1]++ {print $1}' "$work/pins"); do
   groups=$((groups+1))
   if test "$groups" -gt 24; then echo '@@SIMLIMIT'; break; fi
   printf '@@SIM\t%s\n' "$src"
@@ -330,18 +330,19 @@ def discover(image,report,plan):
     mirror=plan["mirror"]
     release=vendor.RELEASES[str(report["Metadata"]["OS"]["Name"]).split(".")[0]]
     main,security=apt.MIRRORS[mirror]
+    selected,unmatched=version_targets.targets(report,plan)
     name="appsec-binary-probe-"+uuid4().hex
     job_watch.emit("binary_discovery")
     try:
         output=apt.run(["docker","run","--rm","--name",name,"--pull=never","--user","0:0",
              "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
-             "--entrypoint","/bin/sh",image,"-ec",PROBE,"probe",main,security,release,*sorted(inventory)],420)
+             "--entrypoint","/bin/sh",image,"-ec",PROBE,"probe",main,security,release,*version_targets.ordered_inventory(inventory,selected)],420)
         evidence=(report.get("_appsec") or {}).get("fix_discovery") or {}
         findings=evidence.get("findings") or []
-        result=parse(output,inventory,findings)
+        result=version_targets.annotate(parse(output,inventory,findings),selected,unmatched)
         result.update(mirror=mirror,suite=release+"-backports",repository=main,
                       vendor_snapshot_sha256=evidence.get("snapshot_sha256"),
-                      message="Read-only official Backports review. Version thresholds are leads, not security proof. Stable plan remains unchanged.")
+                      message="Read-only official Backports review, prioritized by raw vulnerable binaries. FixedVersion and vendor thresholds are not required for local version trials. Stable plan remains unchanged.")
         curl_range_review(result,findings,image)
         job_watch.emit("binary_candidates",result["candidate_count"])
         return result

@@ -3,7 +3,7 @@ import os
 import re
 import subprocess
 from . import apt_optimization as apt, binary_discovery as binary, native_apt, fix_discovery as vendor
-from . import independent_scan, remediation_audit as audit, candidate_review, job_watch
+from . import independent_scan, remediation_audit as audit, candidate_review, job_watch, version_targets
 
 def enabled():
     return os.getenv("APPSEC_V4_BACKPORT_TRIAL","false").lower()=="true"
@@ -11,7 +11,7 @@ def enabled():
 MAX_TRIALS = 4
 
 def ranked_candidates(plan,catalog):
-    if catalog.get("status")!="completed" or not catalog.get("vendor_snapshot_sha256") or catalog.get("mirror")!=plan["mirror"]:
+    if catalog.get("status")!="completed" or catalog.get("mirror")!=plan["mirror"]:
         return []
     groups={}
     for c in catalog.get("candidates") or []:
@@ -33,12 +33,20 @@ def ranked_candidates(plan,catalog):
                or not vendor.ge(u["after"],u["before"]) or vendor.ge(u["before"],u["after"])
                for n,u in updates.items()):
             continue
+        ids={v for c in rows for v in c.get("original_advisory_ids") or []}
+        missing={v for c in rows for v in c.get("original_no_fixed_version_ids") or []}
         leads={v["id"] for c in rows for v in c.get("threshold_leads") or [] if v.get("id")}
-        if leads:
-            ranked.append((-len(leads),source,updates,{c["package"]:c["sha256"] for c in rows}))
-    return [{"source":source,"updates":updates,"required_hashes":sorted(hashes.values()),
-             "archive_hashes":hashes,"unique_advisory_leads":-score}
-            for score,source,updates,hashes in sorted(ranked,key=lambda x:(x[0],x[1]))]
+        severity=max((c.get("original_highest_severity_rank",0) for c in rows),default=0)
+        if ids:
+            ranked.append(((-severity,-len(ids),-len(leads),source),
+                           {"source":source,"updates":updates,
+                            "archive_hashes":{c["package"]:c["sha256"] for c in rows},
+                            "required_hashes":sorted(c["sha256"] for c in rows),
+                            "original_advisory_ids":sorted(ids),
+                            "original_no_fixed_version_ids":sorted(missing),
+                            "unique_advisory_leads":len(leads),
+                            "selection_basis":"newer_signed_binary_for_reported_package"}))
+    return [row for _,row in sorted(ranked,key=lambda x:x[0])]
 
 def select(plan,catalog):
     ranked=ranked_candidates(plan,catalog)
@@ -143,7 +151,10 @@ def _attempt_one(plan,report,stable,chosen):
         ind_a,_,_=independent_scan.scan(baseline,reports[0]["raw_report"])
         ind_b,_,_=independent_scan.scan(trial["candidate_image_id"],reports[1]["raw_report"])
         result=gate(reports,ind_a,ind_b)
-        result.update(source=chosen["source"],updates=chosen["updates"],trivy_db_files_sha256=hashes,
+        result.update(source=chosen["source"],updates=chosen["updates"],
+                      selection_basis=chosen["selection_basis"],original_advisory_ids=chosen["original_advisory_ids"],
+                      original_no_fixed_version_ids=chosen["original_no_fixed_version_ids"],
+                      target_observations=version_targets.observations(reports,chosen["updates"]),trivy_db_files_sha256=hashes,
                       trivy_image_id=scanner,independent_db_files_sha256=ind_a.get("db_files_sha256"),
                       baseline_image_id=baseline,trial_image_id=trial["candidate_image_id"],
                       trial_plan_sha256=combined["plan_sha256"])
