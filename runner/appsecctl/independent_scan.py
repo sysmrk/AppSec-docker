@@ -168,20 +168,26 @@ def findings(report):
         raise ValueError("Independent scanner unexpectedly ignored findings")
     counts=Counter()
     keys=Counter()
+    severity_keys=Counter()
     fixes=[]
     for match in matches:
         v,a=match["vulnerability"],match["artifact"]
         if not v.get("id") or not a.get("name") or not a.get("version"):
             raise ValueError("Incomplete independent match")
-        counts[str(v.get("severity") or "UNKNOWN").upper()]+=1
-        keys[(v["id"],a["name"],a.get("type") or "",v.get("namespace") or "")]+=1
+        severity=str(v.get("severity") or "UNKNOWN").upper()
+        counts[severity]+=1
+        key=(v["id"],a["name"],a.get("type") or "",v.get("namespace") or "")
+        keys[key]+=1
+        severity_keys[key+(severity,)]+=1
         fix=v.get("fix") or {}
         if fix.get("state")=="fixed" and fix.get("versions"):
             fixes.append({"id":v["id"],"package":a["name"],"installed":a["version"],
                           "type":a.get("type"),"namespace":v.get("namespace"),"fixed_versions":fix["versions"]})
     return {"matches":len(matches),"severity":dict(counts),"reported_fixes":fixes,
             "occurrences":[{"id":k[0],"package":k[1],"type":k[2],"namespace":k[3],"count":n}
-                           for k,n in sorted(keys.items())]}
+                           for k,n in sorted(keys.items())],
+            "severity_occurrences":[{"id":k[0],"package":k[1],"type":k[2],"namespace":k[3],"severity":k[4],"count":n}
+                                    for k,n in sorted(severity_keys.items())]}
 
 def compare(a,b):
     if not a or not b or a.get("status")!="completed" or b.get("status")!="completed":

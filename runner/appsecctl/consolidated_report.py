@@ -228,8 +228,12 @@ def fleet_section(original, execution):
         binary_html+='<p>Incremental reduction: Trivy '+e(trial.get("trivy_net_reduction"))+' · Grype '+e(trial.get("grype_net_reduction"))+' · Blockers: '+e(", ".join(trial.get("blockers") or []) or "—")+'</p>'
         if "accepted_group_count" in trial:
             binary_html+='<p>Accepted groups: '+e(trial.get("accepted_group_count"))+' · '+e(", ".join(trial.get("accepted_groups") or []) or "—")+' · Eligible groups not attempted: '+e(trial.get("unattempted_group_count"))+' · Eligible version options: '+e(trial.get("eligible_version_options"))+'</p>'
+        if trial.get("contains_version_only_steps"):
+            binary_html+='<p class="muted">Local version-only upgrades retained: '+e(", ".join(trial.get("version_only_groups") or []))+' · Neither scanner showed an incremental finding reduction for these steps. No verified fix or production approval.</p>'
         for attempt in trial.get("attempts") or []:
             binary_html+='<p>Attempt: '+e(attempt.get("source"))+' · Version rank: '+e(attempt.get("version_rank"))+' · '+e(attempt.get("status"))+' · '+e(attempt.get("message"))+' · Blockers: '+e(", ".join(attempt.get("blockers") or []) or "—")+'</p>'
+            if attempt.get("security_assessment"):
+                binary_html+='<p>Security observation: '+e(attempt["security_assessment"])+' · Trivy net reduction: '+e(attempt.get("trivy_net_reduction"))+' · Grype net reduction: '+e(attempt.get("grype_net_reduction"))+'</p>'
             if attempt.get("added_dependencies"):
                 binary_html+='<p>Planned additional dependencies: '+e(", ".join(attempt["added_dependencies"]))+' · Candidate result: '+e(attempt.get("status"))+'</p>'
             if attempt.get("superseded_packages"):
@@ -396,6 +400,17 @@ def render(resource_id: str, payload: dict[str, Any]) -> str:
         "not_recommended": ("Publication not recommended", "bad", "Post-patch findings exceed advisory thresholds. A human must review the risks."),
         "pending": ("Recommendation pending", "neutral", "Recommendation is calculated only after the patched scan completes."),
     }.get(recommended, ("Legacy policy status: " + recommended, "neutral", "Older workflow policy result; please review before publishing."))
+    linked_patch=next((x for x in reversed(payload.get("patches") or [])
+                       if patched and x.get("status")=="success"
+                       and x.get("local_image_id")==b.get("image_id") and b.get("image_id")
+                       and str(x.get("source_scan_id"))==str(original.get("id") if original else None)),{})
+    local_evidence=linked_patch.get("execution_evidence") or {}
+    if str(local_evidence.get("strategy") or "").startswith("fleet_native_"):
+        advisory=("Local lab candidate — publication blocked","neutral",
+                  "Scanner thresholds are advisory. V4 native candidates cannot be published; workload compatibility and security improvement are not established by installation alone.")
+        if (local_evidence.get("native_candidate") or {}).get("contains_version_only_steps"):
+            advisory=("Local version-only candidate — security improvement unverified","neutral",
+                      "One or more upgrades had unchanged scanner findings. All remaining findings remain in scope. Publication is blocked.")
     original_total = sum(number(original.get(field)) for _,field,_ in SEVERITIES) if original and original.get("status") == "success" else None
     patched_total = sum(number(patched.get(field)) for _,field,_ in SEVERITIES) if patched and patched.get("status") == "success" else None
     value = lambda x: str(x) if x is not None else "—"

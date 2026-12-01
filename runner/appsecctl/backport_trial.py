@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+from collections import Counter
 from . import apt_optimization as apt, binary_discovery as binary, native_apt, fix_discovery as vendor
 from . import independent_scan, remediation_audit as audit, candidate_review, job_watch, version_targets, dependency_trial, dependency_review
 
@@ -9,6 +10,40 @@ def enabled():
     return os.getenv("APPSEC_V4_BACKPORT_TRIAL","false").lower()=="true"
 
 MAX_TRIALS = 4
+LOCAL_RETAINED = ("selected_local_candidate","selected_local_version_only")
+
+
+def version_only_enabled():
+    return os.getenv("APPSEC_V4_BACKPORT_VERSION_ONLY","false").lower()=="true"
+
+
+def unchanged_findings_with_severity(a,b,ind_a,ind_b):
+    """No count-only equivalence; require exact scanner-specific identities and severities."""
+    def trivy(report):
+        return Counter(audit.target_key(t)+(v["PkgName"],v["VulnerabilityID"],
+                        str(v.get("Severity") or "UNKNOWN").upper())
+                       for t in report["Results"] for v in t.get("Vulnerabilities") or [])
+    def grype(summary):
+        rows=summary.get("severity_occurrences")
+        if not isinstance(rows,list):
+            return None
+        index=Counter()
+        for row in rows:
+            key=tuple(row[k] for k in ("id","package","type","namespace","severity"))
+            n=row["count"]
+            if key in index or not isinstance(n,int) or n<=0:
+                return None
+            index[key]=n
+        if sum(index.values())!=summary["matches"]:
+            return None
+        severity=Counter()
+        for key,n in index.items():
+            severity[key[-1]]+=n
+        if dict(severity)!=summary.get("severity"):
+            return None
+        return index
+    ga,gb=grype(ind_a),grype(ind_b)
+    return trivy(a)==trivy(b) and ga is not None and gb is not None and ga==gb
 
 def _ranked_catalog(plan,catalog):
     if catalog.get("status")!="completed" or catalog.get("mirror")!=plan["mirror"]:
@@ -113,7 +148,7 @@ apt-get download "$@"
         script=script.replace('apt-get -s --no-remove','apt-get -s -t "$suite-backports" --no-remove')
     return script
 
-def gate(reports,ind_a,ind_b,*,additions=()):
+def gate(reports,ind_a,ind_b,*,additions=(),allow_version_only=False):
     comparison=audit.analyze({"scans":reports},benchmark=True)
     a,b=[r["raw_report"] for r in reports]
     ca,cb=candidate_review.counts(a),candidate_review.counts(b)
@@ -137,9 +172,19 @@ def gate(reports,ind_a,ind_b,*,additions=()):
         blockers.append("independent_coverage_or_severity_regression")
     tr=sum(ca.values())-sum(cb.values())
     gr=(diff.get("before",0)-diff.get("after",0)) if diff.get("status")=="observed" else 0
+    version_only=False
     if tr<=0 and gr<=0:
-        blockers.append("no_incremental_reduction")
-    return {"status":"rejected" if blockers else "selected_local_candidate","blockers":blockers,
+        if (allow_version_only and not blockers and tr==gr==0
+                and unchanged_findings_with_severity(a,b,ind_a,ind_b)):
+            version_only=True
+        else:
+            blockers.append("no_incremental_reduction")
+    status=("rejected" if blockers else
+            "selected_local_version_only" if version_only else "selected_local_candidate")
+    return {"status":status,"blockers":blockers,
+            "security_assessment":("rejected" if blockers else
+                "no_observed_security_improvement" if version_only else "observed_finding_reduction"),
+            "verified_fix_count":None,
             "trivy_before":ca,"trivy_after":cb,"trivy_net_reduction":tr,
             "independent_comparison":diff,"grype_net_reduction":gr,
             "publication_authorized":False,"functional_test_passed":False}
@@ -159,6 +204,7 @@ def attempt(plan,report,catalog,stable,authorized):
         return stable,{"status":"not_attempted","message":"No eligible signed source group or approved mirror"}
     attempts=[]
     accepted_groups=[]
+    version_only_groups=[]
     selected=stable
     selected_result=None
     current_plan={**plan,"updates":dict(plan["updates"])}
@@ -176,8 +222,10 @@ def attempt(plan,report,catalog,stable,authorized):
             attempts.append({**result,"version_rank":chosen.get("version_rank",1),
                              "source":chosen["source"],"requested_updates":chosen.get("updates",{})})
             attempted_sources.add(chosen["source"])
-            if result["status"]!="selected_local_candidate":
+            if result["status"] not in LOCAL_RETAINED:
                 continue
+            if result["status"]=="selected_local_version_only":
+                version_only_groups.append(chosen["source"])
             previous=selected
             selected=candidate
             selected_result=result
@@ -189,10 +237,15 @@ def attempt(plan,report,catalog,stable,authorized):
         summary={"attempts":attempts,"eligible_groups":len(eligible_sources),"trial_limit":MAX_TRIALS,
                  "eligible_version_options":len(ranked),"skipped_alternatives":skipped_alternatives,
                  "accepted_groups":accepted_groups,"accepted_group_count":len(accepted_groups),
+                 "version_only_groups":version_only_groups,
+                 "contains_version_only_steps":bool(version_only_groups),
                  "unattempted_group_count":len(eligible_sources-attempted_sources)}
         if selected_result:
-            return selected,{**selected_result,**summary,
-                             "message":"Accepted groups accumulated; each step compared against the last accepted image"}
+            status="selected_local_version_only" if version_only_groups else selected_result["status"]
+            return selected,{**selected_result,**summary,"status":status,
+                             "security_assessment":("contains_unverified_version_only_upgrades" if version_only_groups
+                                                    else selected_result.get("security_assessment","observed_finding_reduction")),
+                             "message":"Local candidates accumulated; each step compared against the last retained image. Version-only upgrades do not establish security improvement."}
         return stable,{**attempts[-1],**summary,
                        "message":"No attempted Backports group passed the local security gate"}
     except BaseException:
@@ -277,7 +330,7 @@ def _attempt_one(plan,report,stable,chosen):
         ind_a,_,_=independent_scan.scan(baseline,reports[0]["raw_report"])
         ind_b,_,_=independent_scan.scan(trial["candidate_image_id"],reports[1]["raw_report"])
         new_dependencies=sorted(n for n,u in incremental.items() if u["before"] is None)
-        result=gate(reports,ind_a,ind_b,additions=new_dependencies)
+        result=gate(reports,ind_a,ind_b,additions=new_dependencies,allow_version_only=version_only_enabled())
         result["added_dependencies"]=new_dependencies
         # Compare each incremental step using the same snapshots. If an earlier
         # accepted trial used different inputs, do not claim a cumulative win.
@@ -298,8 +351,12 @@ def _attempt_one(plan,report,stable,chosen):
                       baseline_image_id=baseline,trial_image_id=trial["candidate_image_id"],
                       trial_plan_sha256=combined["plan_sha256"])
         job_watch.checkpoint()
-        if result["status"]=="selected_local_candidate":
+        if result["status"] in LOCAL_RETAINED:
             trial["backport_comparison_snapshot"]=snapshot
+            trial["contains_version_only_steps"]=bool((stable or {}).get("contains_version_only_steps") or result["status"]=="selected_local_version_only")
+            trial["security_assessment"]=("contains_unverified_version_only_upgrades" if trial["contains_version_only_steps"]
+                                          else result["security_assessment"])
+            trial["verified_fix_count"]=None
             accepted=True
             return trial,result
         return stable,result
