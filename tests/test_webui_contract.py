@@ -31,7 +31,8 @@ class UIContractTests(unittest.TestCase):
                 self.assertIn("sj.requested_by", sql)
                 self.assertEqual(params, (False, "test-user", "test-user"))
             else:
-                self.assertEqual(params, (False, "test-user"))
+                self.assertIn("workflow_owner_id", sql)
+                self.assertEqual(params, (False, "test-user", "test-user"))
 
     def test_ui_has_real_api_paths_without_fake_data(self):
         root = Path(__file__).resolve().parents[1] / "runner/appsecctl/webui"

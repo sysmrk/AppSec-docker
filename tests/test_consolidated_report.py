@@ -16,6 +16,15 @@ class ConsolidatedReportTests(unittest.TestCase):
         self.assertIn("Recommendation pending", text)
         self.assertIn("After patch", text)
 
+    def test_keep_local_decision_is_distinct_from_publish_approval(self):
+        data = {"approval": {"decision": "approve_patch", "publish_decision": "skip_publish",
+                             "patch_approver": "Alice", "publish_approver": "Bob"}}
+        html = render("pipeline", data)
+        self.assertIn("Keep local · Bob", html)
+        self.assertNotIn("Registry push approved", html)
+        data["approval"]["publish_decision"] = "approve_publish"
+        self.assertIn("Registry push approved · Bob", render("pipeline", data))
+
     def test_two_phases_and_advisory(self):
         from test_remediation_audit import payload as verified_payload
         payload = verified_payload()

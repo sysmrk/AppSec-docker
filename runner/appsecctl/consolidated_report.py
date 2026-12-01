@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from html import escape
 from typing import Any
-from collections import defaultdict, deque, Counter
-from .scan_evidence import stable_target
+from collections import defaultdict, Counter
+from .finding_comparison import compare_findings, findings, normalized_target
 from . import package_versions
-from .remediation_audit import analyze as analyze_remediation, index as remediation_index
+from .remediation_audit import analyze as analyze_remediation
 from .remediation_plan import build as build_remediation_plan, STRATEGIES
 
 
@@ -34,33 +34,6 @@ def number(value: Any) -> int:
 def phase(scans: list[dict], name: str) -> dict[str, Any] | None:
     matches = [s for s in scans if s.get("phase") == name]
     return matches[-1] if matches else None
-
-
-def findings(scan: dict | None) -> list[dict]:
-    if not scan:
-        return []
-    raw = scan.get("raw_report") or {}
-    if not isinstance(raw, dict):
-        return []
-    result = []
-    for target in raw.get("Results", []) or []:
-        for v in target.get("Vulnerabilities", []) or []:
-            result.append({
-                "cve": v.get("VulnerabilityID"),
-                "severity": (v.get("Severity") or "UNKNOWN").upper(),
-                "class": target.get("Class") or "",
-                "type": target.get("Type") or "",
-                "severity_source": v.get("SeveritySource"),
-                "vendor_severity": v.get("VendorSeverity") or {},
-                "cvss": v.get("CVSS") or {},
-                "status": v.get("Status"),
-                "url": v.get("PrimaryURL"),
-                "package": v.get("PkgName"),
-                "installed": v.get("InstalledVersion"),
-                "fixed": v.get("FixedVersion"),
-                "target": target.get("Target"),
-            })
-    return result
 
 
 def badge(value: str, kind: str) -> str:
@@ -88,38 +61,6 @@ def bars(scans: list[dict], original: dict | None, patched: dict | None) -> str:
             '<div class="bar-count">' + str(old) + ' <span>→</span> ' + (str(new) if new is not None else "—") + "</div></div>"
         )
     return '<div class="legend"><span class="legend-before">■ Initial</span><span class="legend-after">■ After patch</span></div>' + "".join(body)
-
-
-def normalized_target(cls, name):
-    return stable_target(str(name or "")) if cls == "os-pkgs" else str(name or "")
-
-
-def finding_key(v: dict) -> tuple:
-    return (v["cve"], v["package"], v["class"], v["type"],
-            normalized_target(v["class"], v["target"]))
-
-
-def compare_findings(original, patched, verified):
-    coverage = remediation_index(patched["raw_report"])[2] if verified else set()
-    # Match using all severities, so a severity change to LOW is not a fix.
-    pending = defaultdict(deque)
-    for v in findings(patched) if verified else []:
-        pending[finding_key(v)].append(v)
-    rows = []
-    for v in findings(original):
-        bucket = pending[finding_key(v)]
-        new = bucket.popleft() if verified and bucket else None
-        if v["severity"] == "LOW" and (not new or new["severity"] == "LOW"):
-            continue
-        target = (v["class"], v["type"], normalized_target(v["class"], v["target"]))
-        state = ("Remaining" if new else "Not rescanned" if not verified else
-                 "Fixed" if target in coverage else "Coverage unknown")
-        rows.append((v, new, state))
-    if verified:
-        rows.extend((None, v, "Introduced") for bucket in pending.values() for v in bucket if v["severity"] != "LOW")
-    order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "UNKNOWN": 3, "LOW": 4}
-    return sorted(rows, key=lambda row: (order.get((row[1] or row[0])["severity"], 3),
-                                        str((row[1] or row[0])["cve"]), str((row[1] or row[0])["package"])))
 
 
 def unknown_detail(v):
@@ -228,7 +169,7 @@ def fleet_section(original, execution):
         binary_html=('<h3>Official Backports binary discovery</h3><p>'+e(binary.get("status"))+' · '+e(binary.get("suite"))+' · Candidates: '+e(binary.get("candidate_count"))+' · Automatic selections: '+e(binary.get("automatic_selection_count"))+'</p>'
                      '<p class="muted">'+e(binary.get("message"))+'</p><div class="table-scroll"><table><thead><tr><th>Package</th><th>Installed</th><th>Candidate</th><th>Source version</th><th>Archive SHA256</th><th>Dependency review</th><th>Threshold leads</th><th>Security review</th></tr></thead><tbody>'+binary_rows+'</tbody></table></div>')
         for source,sim in sorted((binary.get("simulations") or {}).items()):
-            binary_html+='<p>'+e(source)+': '+e(sim.get("status"))+' · upgrades: '+e(sim.get("updates"))+' · additions: '+e(sim.get("additions"))+' · removals: '+e(sim.get("removals"))+'</p>'
+            binary_html+='<p>'+e(source)+': '+e(sim.get("status"))+' · upgrades: '+e(sim.get("updates"))+' · additions: '+e(sim.get("additions"))+' · removals: '+e(sim.get("removals"))+(' · '+e(sim["reason"]) if sim.get("reason") else '')+'</p>'
         upstream=binary.get("curl_upstream_review") or {}
         if upstream:
             binary_html+='<p>Curl upstream review: '+e(upstream.get("status"))+' · New exposure leads: '+e(", ".join(upstream.get("new_exposure_ids") or []) or "—")+'</p>'
@@ -439,7 +380,18 @@ def render(resource_id: str, payload: dict[str, Any]) -> str:
         evidence = (scan.get("raw_report") or {}).get("_appsec") or {} if scan else {}
         publication += '<p><strong>' + e(label) + '</strong>: ' + e(scan.get("image_ref") if scan else None) + '<br>Scan ID: ' + e(scan.get("id") if scan else None) + '<br>Image ID: ' + e(evidence.get("image_id")) + '<br>Scanner version: ' + e(evidence.get("trivy_version")) + '<br>Scanner / DB evidence: ' + e(evidence.get("trivy_info")) + '<br>Scanner source: ' + e(evidence.get("scanner_image")) + '<br>Registry references: ' + e(", ".join((scan.get("raw_report") or {}).get("Metadata", {}).get("RepoDigests") or []) if scan else None) + '<br>OS packages inspected: ' + e(evidence.get("os_package_count")) + '<br>Application packages inspected: ' + e(evidence.get("application_package_count")) + '<br>Finished: ' + e(scan.get("finished_at") if scan else None) + '</p>'
     approval = payload.get("approval") or {}
-    publication += '<p>Patch approval: ' + e(approval.get("patch_approver")) + ' · ' + e(approval.get("approved_at")) + '<br>Publish approval: ' + e(approval.get("publish_approver")) + ' · ' + e(approval.get("publish_approved_at")) + '<br>Risk acceptance reason: ' + e(approval.get("risk_reason") or "Not recorded") + '</p>'
+    decisions = []
+    for field, labels, actor, date in (
+        ("decision", {"approve_patch": "Patch approved", "finish": "Workflow finished"}, "patch_approver", "approved_at"),
+        ("publish_decision", {"approve_publish": "Registry push approved", "skip_publish": "Keep local"}, "publish_approver", "publish_approved_at"),
+    ):
+        label = labels.get(approval.get(field))
+        if label:
+            decisions.append(e(label) + " · " + e(approval.get(actor)) + " · " + e(approval.get(date)))
+    if approval.get("risk_reason"):
+        decisions.append("Risk acceptance reason: " + e(approval["risk_reason"]))
+    if decisions:
+        publication += "<p>" + "<br>".join(decisions) + "</p>"
     publication += '<p>Patch execution: ' + e(patch.get("status")) + ' · ' + e(patch.get("started_at")) + ' → ' + e(patch.get("finished_at")) + '<br>Rescan: ' + e(patched.get("status") if patched else None) + '<br>Security recommendation: ' + e(recommended) + '</p>'
     exec_evidence = patch.get("execution_evidence") or {}
     publication += '<p>Remediation strategy: ' + e(exec_evidence.get("strategy")) + '<br>Package mirror: ' + e((exec_evidence.get("package_repository") or {}).get("mirror")) + '</p>'

@@ -251,6 +251,16 @@
   async function loadCapabilities() {
     const features = await request("/api/ui/capabilities");
     state.patchEnabled = Boolean(features.patch_enabled);
+    const push=$("auto-push");
+    push.disabled=Boolean(features.fleet_local_only || features.second_approver);
+    if(push.disabled) {
+      push.checked=false;
+      $("auto-destination").disabled=true;
+    }
+    $("patch-output-hint").textContent=features.fleet_local_only
+      ? "Fleet mode keeps signed package candidates on the local Docker host."
+      : features.second_approver ? "Automatic push is unavailable while two-person approval is required."
+      : "Leave push unchecked to retain the verified patch locally.";
     if(state.user?.role === "admin") loadToolUpdates().catch(() => {});
   }
   async function loadProjects() {
@@ -370,7 +380,7 @@
     const after = finalRecord?.status === "success" ? finalRecord : null;
     const verified = Boolean(old?.evidence?.verified && after?.evidence?.verified &&
       old.evidence.image_id !== after.evidence.image_id && old.evidence.scope === after.evidence.scope);
-    const diff = verified ? d?.diffs?.find(x=>String(x.original_scan_id)===String(old.id)&&String(x.patched_scan_id)===String(after.id)) : null;
+    const diff = verified ? d?.diffs?.find(x=>x.report_fixed_count!=null&&String(x.original_scan_id)===String(old.id)&&String(x.patched_scan_id)===String(after.id)) : null;
     const recommendation = verified && diff ? d?.policies?.find(p=>String(p.scan_id)===String(after.id)&&["recommended","not_recommended"].includes(p.status)) : null;
     let parent=root;
     if(optimized){
@@ -425,11 +435,12 @@
     block.appendChild(rows);
     if (diff) {
       const changes=node("div","change-metrics");
-      for (const [label,count,kind] of [["No longer detected",diff.report_fixed_count ?? diff.fixed_count,"fixed"],["Remaining",diff.report_remaining_count ?? diff.remaining_count,"remaining"],["Introduced",diff.report_introduced_count ?? diff.introduced_count,"introduced"]]) {
+      for (const [label,count,kind] of [["No longer detected",diff.report_fixed_count,"fixed"],["Remaining",diff.report_remaining_count,"remaining"],["Introduced",diff.report_introduced_count,"introduced"]]) {
         const item=node("article","change-metric "+kind);
         item.appendChild(node("strong","",count));item.appendChild(node("span","",label));changes.appendChild(item);
       }
       block.appendChild(changes);
+      if(diff.coverage_unknown_count) block.appendChild(node("p","info-note","Missing target inventory · "+diff.coverage_unknown_count+" findings could not be compared."));
     } else {
       block.appendChild(node("p","info-note",optimized?"No separate Copa rescan was recorded. The final optimized comparison is shown above.":"No post-fix comparison yet. This remains pending until an actual patched rescan completes."));
     }
@@ -454,7 +465,7 @@
       section.appendChild(node("h2","","Image publication"));
       section.appendChild(node("p","wide-text","Local image: "+text(publication.local_image_ref)));
       section.appendChild(node("p","","Status: "+text(publication.publication_status)));
-      if(publication.strategy)section.appendChild(node("p","","Copa strategy: "+publication.strategy));
+      if(publication.strategy)section.appendChild(node("p","","Remediation strategy: "+publication.strategy));
       if(publication.package_mirror)section.appendChild(node("p","","Package mirror: "+publication.package_mirror));
       if (publication.publication_status==="published") {
         section.appendChild(node("p","wide-text","Published image: "+text(publication.patched_image_ref)));
@@ -953,7 +964,7 @@
         controls.appendChild(actionRow);
       }
       const scans = pipeline?.scans || [], artifacts = pipeline?.artifacts || [], patches = pipeline?.patches || [], diffs = pipeline?.diffs || [];
-      const orig = scans.find(s => s.phase === "original"), patched = scans.find(s => s.phase === "patched");
+      const orig = [...scans].reverse().find(s => s.phase === "original"), patched = [...scans].reverse().find(s => s.phase === "patched");
       const independent=orig?.evidence?.independent_scan, independentFinal=patched?.evidence?.independent_scan, independentDiff=patched?.evidence?.independent_comparison;
       if(independent||independentFinal){
         const box=section(root,"Independent Syft / Grype evidence");
@@ -988,7 +999,7 @@
             box.appendChild(node("p","info-note",binary.status+" · "+(binary.suite||"repository not verified")+" · "+(binary.message||"")));
             if(binary.candidate_count!=null)showMetrics(box,[["Binary candidates",binary.candidate_count],["Newer-release threshold leads",binary.threshold_lead_count],["Automatically selected",binary.automatic_selection_count]]);
             detailsTable(box,[["Package","package"],["Installed","before"],["Candidate","candidate"],["Dependencies","dependency_status"],["Security evidence","security_status"]],binary.candidates||[]);
-            detailsTable(box,[["Source","source"],["Result","status"],["Upgrades","updates"],["Additions","additions"],["Removals","removals"]],Object.entries(binary.simulations||{}).map(([source,sim])=>({source,...sim})));
+            detailsTable(box,[["Source","source"],["Result","status"],["Upgrades","updates"],["Additions","additions"],["Removals","removals"],["APT diagnostic","reason"]],Object.entries(binary.simulations||{}).map(([source,sim])=>({source,...sim})));
             const upstream=binary.curl_upstream_review;
             if(upstream)box.appendChild(node("p","info-note","Optional curl upstream review: "+upstream.status+" · New exposure leads: "+(upstream.new_exposure_ids||[]).join(", ")));
           }
@@ -1003,8 +1014,9 @@
       stepItem(ol, "2. Generate SBOM", "Generate a CycloneDX inventory of the original image's packages and dependencies.", sbomReady ? "done" : scanFailed ? "failed" : w.scan_job_status === "running" ? "running" : "waiting");
       stepItem(ol, "3. Review original findings", w.unattended?"Local actions authorized before Start.":"Human approval is needed before local patching.", w.decision || (w.unattended&&w.optimization_active) ? "done" : w.state === "awaiting_approval" ? "running" : "waiting");
       const terminal=["published","completed","completed_without_publish","failed","patch_failed","publish_failed","stopped","canceled"].includes(w.state);
-      const noCopa=!w.patch_job_id&&(terminal||w.optimization_active);
-      const reason=w.execution_mode==="scan_only"?"Scan-only route selected.":data.patch_eligibility?.code==="NO_FIXABLE_OS"?"No OS findings have a reported FixedVersion; targeted Copa was skipped.":"No separate Copa job was executed.";
+      const noCopa=(!w.patch_job_id&&(terminal||w.optimization_active)) ||
+        w.no_candidate;
+      const reason=w.no_candidate?"No eligible package update produced a candidate.":w.execution_mode==="scan_only"?"Scan-only route selected.":data.patch_eligibility?.code==="NO_FIXABLE_OS"?"No OS findings have a reported FixedVersion; targeted Copa was skipped.":"No separate Copa job was executed.";
       const patchStrategy=pipeline?.patches?.[0]?.strategy;
       stepItem(ol,(intel||fleet)?"4. V4 signed package remediation":"4. Copa "+(patchStrategy?patchStrategy+" ":"")+"patch",fleet?.status==="no_updates"?"No eligible binary updates in approved repositories.":noCopa?reason:(intel||fleet)?"Check all installed packages; retain local candidate only.":patchStrategy==="comprehensive"?"Comprehensive OS updates; no FixedVersion requirement.":"Build a local OS patch using Copa / BuildKit.",noCopa?"skipped":w.patch_job_status==="success"?"done":w.patch_job_status==="failed"?"failed":w.decision==="approve_patch"?"running":"waiting");
       stepItem(ol,"5. Patched image rescan",noCopa?"No patched image to rescan.": "Trivy scans the actual local patch output.",noCopa?"skipped":patched?.status==="success"&&diffs.length?"done":w.patch_job_status==="failed"?"failed":w.decision==="approve_patch"?"running":"waiting");
@@ -1031,7 +1043,9 @@
         stop.type = "button";
         stop.addEventListener("click", () => decideGuided(w.id, "skip_publish"));
         actions.appendChild(stop);
-        if (w.state === "awaiting_publication" && data.patch_enabled &&
+        if (lastPatch?.strategy?.startsWith("fleet_native_")) {
+          controls.appendChild(node("p","info-note","This native package candidate is restricted to local use."));
+        } else if (w.state === "awaiting_publication" && data.patch_enabled &&
             ["admin", "operator"].includes(state.user?.role)) {
           const warn = node("p", "warning",
             "This is a separate registry write. The post-fix recommendation is advisory, not a gate. Always review CVEs and validate the exact destination before approving.");
@@ -1064,7 +1078,7 @@
       }
 
       if (["failed", "patch_failed", "publish_failed"].includes(w.state)) {
-        const failure = w.publish_error || w.patch_error || w.scan_error;
+        const failure = w.auto_error || w.publish_error || w.patch_error || w.scan_error;
         root.appendChild(node("p", "warning", "Operation failed: " +
           (failure || "See job diagnostics and ask an administrator for the correlation ID.")));
         if (((w.state === "failed" && w.scan_job_status === "failed") ||

@@ -112,7 +112,7 @@
               <label class="approval-checkbox"><input id="auto-push" type="checkbox"><span>Push automatically to an approved registry only if the final recommendation passes</span></label>
               <label for="auto-destination">Destination (registry.example.org/team/image:tag)</label>
               <input id="auto-destination" placeholder="registry.example.org/team/image:patched" maxlength="1024" disabled>
-              <p class="hint">Unchecked: retain the verified patch locally. No automatic risk acceptance. Optimized candidates stay local for functional testing.</p>
+              <p id="patch-output-hint" class="hint">Unchecked: retain the verified patch locally. No automatic risk acceptance. Optimized candidates stay local for functional testing.</p>
             </fieldset>
             <div class="guided-intro"><strong>What happens next?</strong>
               <ol>

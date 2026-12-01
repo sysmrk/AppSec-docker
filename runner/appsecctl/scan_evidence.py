@@ -30,7 +30,9 @@ def validate_report(report: dict, expected_id: str) -> None:
     for result in results:
         if not isinstance(result, dict) or not result.get("Target") or not result.get("Class"):
             raise RuntimeError("SCAN_EVIDENCE_INVALID: Malformed scan target")
-        vulnerabilities = result.get("Vulnerabilities") or []
+        vulnerabilities = result.get("Vulnerabilities")
+        if vulnerabilities is None:
+            vulnerabilities = []
         if not isinstance(vulnerabilities, list) or any(
             not isinstance(v, dict) or not v.get("VulnerabilityID") or not v.get("PkgName")
             for v in vulnerabilities
@@ -79,7 +81,7 @@ def patch_eligibility(scan: dict | None) -> dict:
     eligible = counts["os_fixable"] > 0
     return {**result, **counts, "eligible": eligible,
             "code": "PATCH_CANDIDATES_AVAILABLE" if eligible else "NO_FIXABLE_OS",
-            "message": ("Known OS fixes available; Copa compatibility and image identity are checked during execution."
+            "message": ("Trivy reports fixed versions for installed OS packages. The selected backend checks repository availability and compatibility."
                         if eligible else "No OS findings have a scanner-reported FixedVersion. Targeted Copa is unavailable; independent fix discovery may identify additional leads.")}
 
 
@@ -118,8 +120,11 @@ def validate_pair(original: dict, patched: dict) -> None:
     if (original.get("status") != "success" or patched.get("status") != "success"
             or not a.get("verified") or not b.get("verified")
             or not a.get("image_id") or not b.get("image_id")
-            or a["image_id"] == b["image_id"] or a.get("scope") != b.get("scope")):
+            or a["image_id"] == b["image_id"] or not a.get("scope") or a["scope"] != b.get("scope")):
         raise RuntimeError("SCAN_EVIDENCE_INVALID: Before/after scans are not independently verified and comparable")
+    for scan, evidence in ((original, a), (patched, b)):
+        validate_report(scan["raw_report"], evidence["image_id"])
+
 
 
 def push_digest(output: str) -> str:

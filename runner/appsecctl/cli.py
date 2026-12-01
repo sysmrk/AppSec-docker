@@ -119,14 +119,6 @@ def parse_trivy_report(report: dict) -> tuple[dict[str, int], list[dict]]:
     return counts, vulnerabilities
 
 
-def vuln_key(item: dict) -> tuple[str, str, str]:
-    return (
-        str(item.get("vulnerability_id") or ""),
-        str(item.get("pkg_name") or ""),
-        scan_evidence.stable_target(str(item.get("target") or "")),
-    )
-
-
 def docker_base() -> list[str]:
     return ["docker", "run", "--rm", "--network", env("TOOL_NETWORK", "appsec-net")]
 
@@ -679,8 +671,11 @@ def create_diff(pipeline_id: str, original_scan_id: str, patched_scan_id: str) -
         original_record = db.get_scan(conn, original_scan_id)
         patched_record = db.get_scan(conn, patched_scan_id)
         scan_evidence.validate_pair(original_record, patched_record)
-        expected = conn.execute("SELECT local_image_id FROM patch_runs WHERE pipeline_id=%s AND local_image_ref=%s AND status='success' ORDER BY started_at DESC LIMIT 1",
-                                (pipeline_id, patched_record["image_ref"])).fetchone()
+        if (str(original_record["pipeline_id"]) != pipeline_id or str(patched_record["pipeline_id"]) != pipeline_id
+                or original_record["phase"] != "original" or patched_record["phase"] != "patched"):
+            raise RuntimeError("SCAN_EVIDENCE_INVALID: Scan phases or pipeline do not match")
+        expected = conn.execute("SELECT local_image_id FROM patch_runs WHERE pipeline_id=%s AND source_scan_id=%s AND local_image_ref=%s AND status='success' ORDER BY started_at DESC LIMIT 1",
+                                (pipeline_id, original_scan_id, patched_record["image_ref"])).fetchone()
         if not expected or expected["local_image_id"] != patched_record["raw_report"]["_appsec"]["image_id"]:
             raise RuntimeError("SCAN_EVIDENCE_INVALID: Rescan does not match the prepared patch")
         a=original_record["raw_report"]["_appsec"].get("independent_scan")
@@ -690,15 +685,13 @@ def create_diff(pipeline_id: str, original_scan_id: str, patched_scan_id: str) -
             from psycopg.types.json import Jsonb
             comparison=independent_scan.compare(a,b)
             conn.execute("UPDATE scan_runs SET raw_report=jsonb_set(raw_report,'{_appsec,independent_comparison}',%s,true) WHERE id=%s",(Jsonb(comparison),patched_scan_id))
-        original = db.vulnerabilities_for_scan(conn, original_scan_id)
-        patched = db.vulnerabilities_for_scan(conn, patched_scan_id)
-
-        original_by_key = {vuln_key(item): item for item in original}
-        patched_by_key = {vuln_key(item): item for item in patched}
-
-        fixed = [original_by_key[key] for key in sorted(original_by_key.keys() - patched_by_key.keys())]
-        remaining = [patched_by_key[key] for key in sorted(original_by_key.keys() & patched_by_key.keys())]
-        introduced = [patched_by_key[key] for key in sorted(patched_by_key.keys() - original_by_key.keys())]
+        from .finding_comparison import compare_findings, stored_finding
+        groups = {"Fixed": [], "Remaining": [], "Introduced": []}
+        for old, new, state in compare_findings(original_record, patched_record, True, include_low=True):
+            if state == "Coverage unknown":
+                continue
+            groups[state].append(stored_finding(new or old))
+        fixed, remaining, introduced = groups["Fixed"], groups["Remaining"], groups["Introduced"]
 
         diff_id = db.insert_scan_diff(
             conn,
@@ -826,7 +819,9 @@ def continue_pipeline_patch(pipeline_id: str) -> str:
         # Preserve the previous approval in the audit trail, then close without a patch.
         with db.connect() as conn:
             rows = conn.execute("""
-                UPDATE manual_workflows w SET decision='finish', updated_at=now()
+                UPDATE manual_workflows w SET no_candidate=true, updated_at=now(),
+                    auto_error=CASE WHEN auto_destination IS NOT NULL
+                                    THEN 'No patched image available for the requested registry output' END
                 FROM pipeline_jobs j WHERE j.id=w.patch_job_id
                   AND j.pipeline_id=%s AND j.mode='continue_patch' AND j.status='running'
                   AND w.decision='approve_patch' AND w.publish_decision IS NULL

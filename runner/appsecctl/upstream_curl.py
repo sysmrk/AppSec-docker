@@ -22,7 +22,7 @@ def in_range(events,target):
     Unknown event types, malformed order, or prereleases fail closed."""
     if not isinstance(events,list) or not events:
         return None
-    active=False
+    start=None
     hit=False
     previous=None
     try:
@@ -38,20 +38,19 @@ def in_range(events,target):
             # Only that specific equal-boundary pair is accepted. Other
             # equal events and descending versions remain invalid.
             if previous is not None and (point<previous or
-                    (point==previous and not (active and kind=="fixed" and start==point))):
+                    (point==previous and not (kind=="fixed" and start==point))):
                 return None
             previous=point
             if kind=="introduced":
-                if active:
+                if start is not None:
                     return None
-                active=True
                 start=point
             else:
-                if not active:
+                if start is None:
                     return None
                 hit |= start<=target and (target<=point if kind=="last_affected" else target<point)
-                active=False
-        return hit or (active and start<=target)
+                start=None
+        return hit or (start is not None and start<=target)
     except (ValueError,TypeError):
         return None
 

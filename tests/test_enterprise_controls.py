@@ -26,17 +26,18 @@ class EnterpriseContractTests(unittest.TestCase):
     def test_comparison_counts_are_grounded(self):
         import uuid
         left, right = uuid.uuid4(), uuid.uuid4()
-        rows = [
-            {"scan_id": left, "vulnerability_id": "CVE-1", "pkg_name": "a", "target": "os", "severity": "HIGH", "installed_version": "1", "fixed_version": "2"},
-            {"scan_id": left, "vulnerability_id": "CVE-2", "pkg_name": None, "target": "os", "severity": "MEDIUM", "installed_version": "1", "fixed_version": None},
-            {"scan_id": right, "vulnerability_id": "CVE-2", "pkg_name": None, "target": "os", "severity": "MEDIUM", "installed_version": "1", "fixed_version": None},
-            {"scan_id": right, "vulnerability_id": "CVE-3", "pkg_name": "b", "target": "os", "severity": "LOW", "installed_version": "1", "fixed_version": "3"},
-        ]
+        from test_remediation_audit import payload
+        before, after = payload()["scans"]
+        before["id"], after["id"] = left, right
         conn = MagicMock()
-        conn.execute.return_value.fetchall.return_value = rows
+        conn.execute.return_value.fetchall.return_value = [after, before]
         result = inventory.compare(conn, str(left), str(right))
-        self.assertEqual((result["fixed_count"], result["remaining_count"], result["introduced_count"]), (1, 1, 1))
-        self.assertEqual(result["fixed"][0]["vulnerability_id"], "CVE-1")
+        self.assertEqual((result["fixed_count"], result["remaining_count"], result["introduced_count"]), (1, 2, 1))
+        self.assertEqual(result["coverage_unknown_count"], 1)
+        self.assertEqual(result["fixed"][0]["vulnerability_id"], "CVE-3")
+        after["status"] = "failed"
+        with self.assertRaisesRegex(ValueError, "verified package inventory"):
+            inventory.compare(conn, str(left), str(right))
 
     def test_manual_state_requires_publish_after_patch(self):
         item = {"decision": "approve_patch", "patch_job_status": "success", "pipeline_status": "success",

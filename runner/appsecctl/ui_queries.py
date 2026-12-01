@@ -21,13 +21,13 @@ def _rows(conn, query: str, params: tuple = ()) -> list[dict]:
 
 def overview_data(conn, user: dict[str, Any]) -> dict[str, Any]:
     admin, uid = _access(user)
-    pipeline_filter = """(%s OR p.project_id IS NULL OR EXISTS (
+    pipeline_filter = """(%s OR (p.project_id IS NULL AND (p.workflow_owner_id IS NULL OR p.workflow_owner_id=%s)) OR EXISTS (
       SELECT 1 FROM projects pr JOIN team_members tm ON tm.team_id = pr.team_id
       WHERE pr.id = p.project_id AND tm.user_id = %s))"""
     security_filter = """(%s OR (sj.project_id IS NULL AND sj.requested_by = %s) OR EXISTS (
       SELECT 1 FROM projects pr JOIN team_members tm ON tm.team_id = pr.team_id
       WHERE pr.id = sj.project_id AND tm.user_id = %s))"""
-    job_filter = """(%s OR j.project_id IS NULL OR EXISTS (
+    job_filter = """(%s OR (j.project_id IS NULL AND (j.workflow_owner_id IS NULL OR j.workflow_owner_id=%s)) OR EXISTS (
       SELECT 1 FROM projects pr JOIN team_members tm ON tm.team_id = pr.team_id
       WHERE pr.id = j.project_id AND tm.user_id = %s))"""
 
@@ -37,7 +37,7 @@ def overview_data(conn, user: dict[str, Any]) -> dict[str, Any]:
            count(*) FILTER (WHERE p.status = 'policy_failed')::int AS policy_failed,
            count(*) FILTER (WHERE p.status = 'failed')::int AS failed
            FROM pipeline_runs p WHERE {pipeline_filter}""",
-        (admin, uid),
+        (admin, uid, uid),
     ).fetchone()
 
     pipeline_rows = _rows(conn,
@@ -52,15 +52,15 @@ def overview_data(conn, user: dict[str, Any]) -> dict[str, Any]:
            ) s ON true
            WHERE {pipeline_filter}
            ORDER BY p.started_at DESC LIMIT 30""",
-        (admin, uid),
+        (admin, uid, uid),
     )
     pending_rows = _rows(conn,
         f"""SELECT j.id, j.project_id, j.requested_image, j.mode, j.status,
                   j.pipeline_id, j.last_error, j.created_at
-           FROM pipeline_jobs j
+           FROM image_jobs_with_owner j
            WHERE {job_filter}
            ORDER BY j.created_at DESC LIMIT 30""",
-        (admin, uid),
+        (admin, uid, uid),
     )
     security_rows = _rows(conn,
         f"""SELECT sj.id, sj.project_id, sj.kind, sj.target, sj.status,
@@ -110,7 +110,7 @@ def image_workflow_history(conn, user: dict[str, Any], page: int = 1, limit: int
         SELECT status FROM policy_results WHERE pipeline_id=p.id
         ORDER BY created_at DESC LIMIT 1
       ) pol ON true
-      WHERE (%s OR p.project_id IS NULL OR EXISTS (
+      WHERE (%s OR (p.project_id IS NULL AND (p.workflow_owner_id IS NULL OR p.workflow_owner_id=%s)) OR EXISTS (
         SELECT 1 FROM projects pr JOIN team_members tm ON tm.team_id=pr.team_id
         WHERE pr.id=p.project_id AND tm.user_id=%s))
         AND NOT EXISTS (
@@ -130,12 +130,12 @@ def image_workflow_history(conn, user: dict[str, Any], page: int = 1, limit: int
           WHERE j.id IN (w.scan_job_id, w.patch_job_id, w.publish_job_id))
     )
     """
-    params = (admin, uid, uid, admin, uid, admin, uid)
+    params = (admin, uid, uid, admin, uid, uid, admin, uid)
     total = int(conn.execute(cte + " SELECT count(*) AS total FROM history", params).fetchone()["total"])
     total_pages = max(1, (total + limit - 1) // limit)
     page = min(page, total_pages)
     rows = _rows(conn, cte + """
-      SELECT h.*, m.unattended, m.auto_error, m.stop_requested_at, m.optimization_active, m.optimization_running, s.critical_count, s.high_count,
+      SELECT h.*, m.no_candidate, m.unattended, m.auto_error, m.stop_requested_at, m.optimization_active, m.optimization_running, s.critical_count, s.high_count,
              EXISTS (SELECT 1 FROM pipeline_jobs j WHERE j.pipeline_id=h.pipeline_id
                        AND j.status IN ('queued','running')) AS active
       FROM history h
@@ -176,16 +176,32 @@ def pipeline_details(conn, pipeline_id: str) -> dict[str, Any]:
                   raw_report->'_appsec' AS evidence
            FROM scan_runs WHERE pipeline_id = %s ORDER BY started_at ASC""", (pid,))
     patches = _rows(conn,
-        """SELECT id, local_image_ref, local_image_id, patched_image_ref, publication_status, published_at, published_digest, status, started_at, finished_at, error_message,
+        """SELECT id, source_scan_id, local_image_ref, local_image_id, patched_image_ref, publication_status, published_at, published_digest, status, started_at, finished_at, error_message,
                   execution_evidence->>'strategy' AS strategy,
                   execution_evidence->'package_repository'->>'mirror' AS package_mirror
            FROM patch_runs WHERE pipeline_id = %s ORDER BY started_at DESC LIMIT 10""", (pid,))
     diffs = _rows(conn,
-        """SELECT original_scan_id, patched_scan_id, fixed_count, remaining_count, introduced_count, created_at,
-                  (SELECT count(*) FROM jsonb_array_elements(COALESCE(fixed_vulnerabilities,'[]'::jsonb)) v WHERE COALESCE(v->>'severity','UNKNOWN') <> 'LOW')::int AS report_fixed_count,
-                  (SELECT count(*) FROM jsonb_array_elements(COALESCE(remaining_vulnerabilities,'[]'::jsonb)) v WHERE COALESCE(v->>'severity','UNKNOWN') <> 'LOW')::int AS report_remaining_count,
-                  (SELECT count(*) FROM jsonb_array_elements(COALESCE(introduced_vulnerabilities,'[]'::jsonb)) v WHERE COALESCE(v->>'severity','UNKNOWN') <> 'LOW')::int AS report_introduced_count
+        """SELECT original_scan_id, patched_scan_id, fixed_count, remaining_count, introduced_count, created_at
            FROM scan_diffs WHERE pipeline_id = %s ORDER BY created_at DESC LIMIT 1""", (pid,))
+    if diffs:
+        # Historical persisted diffs collapsed duplicates and counted missing targets
+        # as fixed. Reconstruct the visible totals from the original scan evidence.
+        from collections import Counter
+        from .finding_comparison import compare_findings, scan_pair
+        from .remediation_audit import verified
+
+        diff = diffs[0]
+        before, after = scan_pair(conn, diff["original_scan_id"], diff["patched_scan_id"])
+        if (verified(before) and verified(after) and before["pipeline_id"] == after["pipeline_id"] == pid
+                and before["phase"] == "original" and after["phase"] == "patched"):
+            old_id = before["raw_report"]["_appsec"]["image_id"]
+            new_id = after["raw_report"]["_appsec"]["image_id"]
+            linked = any(p["status"] == "success" and p["source_scan_id"] == before["id"]
+                         and p["local_image_ref"] == after["image_ref"] and p["local_image_id"] == new_id for p in patches)
+            if linked and old_id != new_id:
+                counts = Counter(state for _, _, state in compare_findings(before, after, True))
+                diff.update(report_fixed_count=counts["Fixed"], report_introduced_count=counts["Introduced"],
+                            report_remaining_count=counts["Remaining"], coverage_unknown_count=counts["Coverage unknown"])
     policies = _rows(conn,
         """SELECT scan_id, status, violations, created_at FROM policy_results
            WHERE pipeline_id = %s ORDER BY created_at DESC LIMIT 3""", (pid,))
@@ -218,7 +234,7 @@ def scan_vulnerabilities(
         """SELECT vulnerability_id, target, pkg_name, installed_version,
                   fixed_version, severity, title, primary_url
            FROM vulnerabilities WHERE scan_id = %s
-             AND ((%s IS NULL AND severity <> 'LOW') OR severity = %s)
+             AND ((%s::text IS NULL AND severity <> 'LOW') OR severity = %s)
            ORDER BY CASE severity WHEN 'CRITICAL' THEN 0
                  WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END,
                  vulnerability_id LIMIT %s""",

@@ -48,6 +48,7 @@ class OnboardingTests(unittest.TestCase):
         cli = self.cli
         with tempfile.TemporaryDirectory() as folder, \
              patch.object(cli, "ENV_FILE", Path(folder) / ".env"), \
+             patch.object(cli.subprocess, "run", return_value=SimpleNamespace(stdout="")), \
              patch.object(cli, "check_prerequisites"), \
              patch.object(cli, "checkout_build_info", return_value={"revision":"a"*40,"source_sha256":"b"*64}), \
              patch.object(cli, "verify_deployment") as verify, \
@@ -77,6 +78,7 @@ class OnboardingTests(unittest.TestCase):
         cli = self.cli
         with tempfile.TemporaryDirectory() as folder, \
              patch.object(cli, "ENV_FILE", Path(folder) / ".env"), \
+             patch.object(cli.subprocess, "run", return_value=SimpleNamespace(stdout="")), \
              patch.object(cli, "check_prerequisites"), \
              patch.object(cli, "checkout_build_info", return_value={"revision":"a"*40,"source_sha256":"b"*64}), \
              patch.object(cli, "verify_deployment") as verify, \

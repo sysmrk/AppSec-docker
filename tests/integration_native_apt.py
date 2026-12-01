@@ -23,7 +23,7 @@ def package(root,name,version,depends=None):
     (pkg/"DEBIAN").mkdir(parents=True)
     control=f"Package: {name}\nVersion: {version}\nArchitecture: all\nMaintainer: AppSec CI <ci@example.invalid>\nDescription: offline test fixture\n"
     if depends:
-        control+=f"Depends: {depends}\n"
+        control+=f"Pre-Depends: {depends}\n"
     (pkg/"DEBIAN/control").write_text(control)
     data=pkg/"usr/share"/name
     data.mkdir(parents=True)
@@ -51,7 +51,7 @@ def main():
                 shutil.copy2(deb,context/deb.name)
             (context/"Dockerfile").write_text(
                 "FROM nginx:stable\n"
-                "RUN --mount=type=bind,source=.,target=/tmp/fixtures,readonly dpkg --install /tmp/fixtures/*.deb && apt-get check && nginx -t\n")
+                "RUN --mount=type=bind,source=.,target=/tmp/fixtures,readonly dpkg --install /tmp/fixtures/appsec-fixture-lib*.deb && dpkg --install /tmp/fixtures/appsec-fixture-app*.deb && apt-get check && nginx -t\n")
             run("docker","buildx","build","--builder","default","--network=none","--pull=false","--load","-t",tag,str(context))
             original=scan_evidence.local_image_id(tag)
             rows=apt.inventory(original)

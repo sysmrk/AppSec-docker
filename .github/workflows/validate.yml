@@ -225,6 +225,7 @@ jobs:
               print('PostgreSQL migrations, guided approval, registry gate, inventory, users and Metabase SQL verified')
           PY
           python -m alembic -c alembic.ini upgrade head
+          PYTHONPATH=runner python tests/integration_workflow_outcomes.py
 
   v4-scanner-lab:
     # Separate network-dependent integration job; no DB sharing with AppSec.

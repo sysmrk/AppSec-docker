@@ -131,9 +131,10 @@
             encodeURIComponent(first.value) + "&to_scan=" + encodeURIComponent(second.value) + "&limit=100");
           clear(results);
           for (const [name, value] of [
-            ["Fixed", d.fixed_count], ["Still present", d.remaining_count], ["Introduced", d.introduced_count]
+            ["No longer detected", d.fixed_count], ["Still present", d.remaining_count], ["Introduced", d.introduced_count],
+            ["Coverage unknown", d.coverage_unknown_count]
           ]) field(results, name, value);
-          for (const [label, values] of [["Fixed vulnerabilities", d.fixed], ["New vulnerabilities", d.introduced]]) {
+          for (const [label, values] of [["No longer detected", d.fixed], ["New vulnerabilities", d.introduced]]) {
             results.appendChild(element("h3", label));
             const list = document.createElement("ul");
             values.forEach(v => list.appendChild(element("li", v.vulnerability_id + " · " +

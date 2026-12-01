@@ -26,7 +26,7 @@ def payload():
                    finding("CVE-3","libc6",severity="LOW")], [finding("CVE-4","requests")])
     patched = scan("patched", "test:patched", [finding("CVE-1","libc6",severity="LOW"),
                    finding("CVE-2","libc6",fixed=""), finding("CVE-5","libc6")], [], False)
-    return {"scans":[original,patched], "patches":[{"status":"success",
+    return {"scans":[original,patched], "patches":[{"status":"success", "source_scan_id":original["id"],
             "local_image_ref":patched["image_ref"], "local_image_id":patched["raw_report"]["_appsec"]["image_id"],
             "execution_evidence":{"remediation_input":audit.input_manifest(scan_evidence.copa_report(original["raw_report"]))}}],
             "diffs":[{"original_scan_id":"original","patched_scan_id":"patched"}]}

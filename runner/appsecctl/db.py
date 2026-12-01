@@ -761,8 +761,8 @@ def list_jobs(conn: psycopg.Connection, limit: int = 20, user: dict[str, Any] | 
         """
         SELECT j.id, j.requested_image, j.status, j.priority, j.attempts, j.max_attempts,
                j.pipeline_id, j.project_id, j.mode, j.last_error, j.created_at, j.started_at, j.finished_at
-        FROM pipeline_jobs j
-        WHERE %s OR j.project_id IS NULL OR EXISTS (
+        FROM image_jobs_with_owner j
+        WHERE %s OR (j.project_id IS NULL AND (j.workflow_owner_id IS NULL OR j.workflow_owner_id=%s)) OR EXISTS (
             SELECT 1 FROM projects p
             JOIN team_members tm ON tm.team_id = p.team_id
             WHERE p.id = j.project_id AND tm.user_id = %s
@@ -770,7 +770,7 @@ def list_jobs(conn: psycopg.Connection, limit: int = 20, user: dict[str, Any] | 
         ORDER BY j.created_at DESC
         LIMIT %s
         """,
-        (is_admin, user_id, max(1, min(limit, 100))),
+        (is_admin, user_id, user_id, max(1, min(limit, 100))),
     ).fetchall()
     return [dict(row) for row in rows]
 
@@ -1356,7 +1356,7 @@ def pipeline_summary(conn: psycopg.Connection, pipeline_id: str) -> dict[str, An
     ).fetchall()
     patches = conn.execute(
         """
-        SELECT id, source_image_ref, patched_image_ref, local_image_ref, local_image_id,
+        SELECT id, source_scan_id, source_image_ref, patched_image_ref, local_image_ref, local_image_id,
                publication_status, published_at, published_digest, status, copa_report_path, started_at, finished_at, error_message, execution_evidence
         FROM patch_runs
         WHERE pipeline_id = %s
@@ -1395,7 +1395,7 @@ def pipeline_summary(conn: psycopg.Connection, pipeline_id: str) -> dict[str, An
     ).fetchall()
     reports = list_generated_reports(conn, "pipeline", pipeline_id)
     approval = conn.execute("""
-        SELECT w.approved_at, w.publish_approved_at, w.risk_reason,
+        SELECT w.decision, w.publish_decision, w.approved_at, w.publish_approved_at, w.risk_reason,
                a.username AS patch_approver, b.username AS publish_approver
         FROM manual_workflows w JOIN pipeline_jobs j ON j.id=w.scan_job_id
         LEFT JOIN users a ON a.id=w.approved_by LEFT JOIN users b ON b.id=w.published_by

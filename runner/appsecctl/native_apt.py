@@ -193,11 +193,18 @@ def _build_exact(plan_data, *, generic=False, archive_script=None, required_hash
                 "printf '%s=%s\\n' \"$p\" \"$v\"; done | sort | paste -sd ' '); "
                 "test \"$actual\" = '"+expected+"'; "
                 "audit_before=$(dpkg --audit); test -z \"$audit_before\"; "
-                # APT --no-download with local archives can fail on Debian 13
-                # (relative archive filename). dpkg consumes the verified
-                # absolute paths directly, cannot resolve/download extra
-                # packages, and is never invoked with force flags.
-                "dpkg --install /tmp/appsec-debs/*.deb; "
+                # Let APT order Pre-Depends. The only candidates come from
+                # the checked local archives plus the installed dpkg database.
+                # The build runs with --network=none, including maintainer scripts.
+                "work=$(mktemp -d); mkdir -p \"$work/lists/partial\" \"$work/empty\"; "
+                "if test -f /var/lib/apt/extended_states; then "
+                "cp /var/lib/apt/extended_states \"$work/extended_states\"; fi; "
+                "DEBIAN_FRONTEND=noninteractive apt-get -y --no-remove --no-install-recommends "
+                "-o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=\"$work/empty\" "
+                "-o Dir::State::extended_states=\"$work/extended_states\" "
+                "-o Dir::State::lists=\"$work/lists\" -o Dir::Cache::pkgcache= "
+                "-o Dir::Cache::srcpkgcache= install /tmp/appsec-debs/*.deb; "
+                "rm -rf \"$work\"; "
                 "audit_after=$(dpkg --audit); test -z \"$audit_after\"; "
                 "apt-get check" + ("; nginx -t" if not generic or "nginx" in plan_data["inventory"] else "") + "\n")
             (root/"Dockerfile").write_text(dockerfile)

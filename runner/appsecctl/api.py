@@ -280,14 +280,15 @@ def require_project(conn, user: dict[str, Any], project_id: Any, write: bool = F
 
 def require_resource(conn, user: dict[str, Any], kind: str, identifier: str, write: bool = False) -> None:
     queries = {
-        "pipeline": "SELECT project_id FROM pipeline_runs WHERE id::text = %s",
-        "pipeline_job": "SELECT project_id FROM pipeline_jobs WHERE id::text = %s",
+        "pipeline": "SELECT project_id, workflow_owner_id FROM pipeline_runs WHERE id::text = %s",
+        "pipeline_job": "SELECT project_id, workflow_owner_id FROM image_jobs_with_owner WHERE id::text = %s",
         "security_job": "SELECT project_id, requested_by FROM security_jobs WHERE id::text = %s",
         "finding": """SELECT j.project_id, j.requested_by FROM security_findings f
                      JOIN security_jobs j ON j.id = f.job_id WHERE f.id::text = %s""",
-        "scan": """SELECT p.project_id FROM scan_runs s
+        "scan": """SELECT p.project_id, p.workflow_owner_id FROM scan_runs s
                    LEFT JOIN pipeline_runs p ON p.id = s.pipeline_id WHERE s.id::text = %s""",
-        "artifact": """SELECT COALESCE(p.project_id, p2.project_id) AS project_id
+        "artifact": """SELECT COALESCE(p.project_id, p2.project_id) AS project_id,
+                              COALESCE(p.workflow_owner_id, p2.workflow_owner_id) AS workflow_owner_id
                        FROM artifacts a LEFT JOIN pipeline_runs p ON p.id = a.pipeline_id
                        LEFT JOIN scan_runs s ON s.id = a.scan_id
                        LEFT JOIN pipeline_runs p2 ON p2.id = s.pipeline_id
@@ -298,6 +299,9 @@ def require_resource(conn, user: dict[str, Any], kind: str, identifier: str, wri
     row = conn.execute(queries[kind], (identifier,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="resource not found")
+    if not row["project_id"] and row.get("workflow_owner_id") and user["role"] != "admin":
+        if str(row["workflow_owner_id"]) != str(user["id"]):
+            raise HTTPException(status_code=403, detail="private image workflow access denied")
     if kind in ("security_job", "finding") and not row["project_id"] and user["role"] != "admin" and str(row.get("requested_by")) != str(user["id"]):
         raise HTTPException(status_code=403, detail="private repository scan access denied")
     require_project(conn, user, row["project_id"], write=write)
@@ -451,10 +455,7 @@ def delete_pipeline_job(job_id: str, user: dict[str, Any] = Depends(require_role
 @app.get("/pipelines/{pipeline_id}")
 def get_pipeline(pipeline_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     with db.connect() as conn:
-        pipeline = db.get_pipeline(conn, pipeline_id)
-        if not pipeline:
-            raise HTTPException(status_code=404, detail="pipeline not found")
-        require_project(conn, user, pipeline.get("project_id"))
+        require_resource(conn, user, "pipeline", pipeline_id)
         payload = db.pipeline_summary(conn, pipeline_id)
     payload["reports"] = reports_with_downloads(payload.get("reports", []))
     return payload
@@ -1311,7 +1312,9 @@ def ui_security_job(
 @app.get("/api/ui/capabilities")
 def ui_capabilities(user: dict[str, Any] = Depends(current_user)) -> dict[str, bool]:
     """Reflect active deployment state rather than assuming patch is available."""
-    return {"patch_enabled": os.environ.get("APPSEC_PATCH_ENABLED", "false").lower() in ("1", "true", "yes")}
+    return {"patch_enabled": os.environ.get("APPSEC_PATCH_ENABLED", "false").lower() in ("1", "true", "yes"),
+            "fleet_local_only": os.getenv("APPSEC_V4_FLEET_TEST", "false").lower() == "true",
+            "second_approver": os.getenv("APPSEC_REQUIRE_SECOND_APPROVER", "false").lower() == "true"}
 
 
 @app.get("/api/ui/system/health")
@@ -1746,5 +1749,5 @@ def ui_compare_scans(
         require_resource(conn, user, "scan", to_scan)
         try:
             return inventory.compare(conn, from_scan, to_scan, limit)
-        except ValueError:
-            raise HTTPException(status_code=422, detail="invalid scan identifiers") from None
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None

@@ -34,6 +34,8 @@ def _state(item: dict[str, Any]) -> str:
             return "patch_failed"
         if patch_status != "success":
             return "patch_running" if patch_status == "running" else "patch_queued"
+        if item.get("no_candidate"):
+            return "completed"
         if item.get("publish_decision") == "skip_publish":
             return "completed_without_publish"
         if item.get("publish_decision") == "approve_publish":
@@ -104,7 +106,7 @@ _WORKFLOW_QUERY = """
            w.scan_job_id, w.patch_job_id, w.publish_job_id,
            w.decision, w.approved_by, w.approved_at,
            w.publish_decision, w.published_by, w.publish_approved_at,
-           w.created_at, w.updated_at, w.execution_mode, w.optimization_roots, w.stop_requested_at, w.auto_step, w.auto_error, w.unattended, w.auto_destination,
+           w.created_at, w.updated_at, w.execution_mode, w.optimization_roots, w.no_candidate, w.stop_requested_at, w.auto_step, w.auto_error, w.unattended, w.auto_destination,
            (SELECT o.state FROM optimization_runs o WHERE o.workflow_id=w.id AND o.state IN ('queued','planning','awaiting_approval','build_queued','building') ORDER BY o.created_at DESC LIMIT 1) AS optimization_state,
            EXISTS (SELECT 1 FROM optimization_runs o WHERE o.workflow_id=w.id AND o.state IN ('planning','building')) AS optimization_running,
            EXISTS (SELECT 1 FROM optimization_runs o WHERE o.workflow_id=w.id AND o.state IN ('queued','planning','awaiting_approval','build_queued','building')) AS optimization_active,

@@ -47,6 +47,13 @@ class EvidenceTests(unittest.TestCase):
         report["Results"][0]["Packages"] = []
         self.assertEqual(evidence.patch_eligibility(scan)["code"], "SCAN_EVIDENCE_INVALID")
 
+    def test_malformed_empty_vulnerabilities_are_not_a_clean_scan(self):
+        for value in ("", {}, False, 0):
+            report = self.report()
+            report["Results"][0]["Vulnerabilities"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, "Malformed vulnerability"):
+                evidence.validate_report(report, report["Metadata"]["ImageID"])
+
     def test_os_target_tag_does_not_fake_fix(self):
         self.assertEqual(evidence.stable_target("nginx:1 (debian 13.1)"),
                          evidence.stable_target("nginx:patched (debian 13.2)"))

@@ -132,7 +132,17 @@ def simulation(text,exit_code,inventory,pins,holds):
     result={"status":"dependency_conflict","updates":None,"additions":None,"removals":None,"not_upgraded":None}
     if len(counts)==1:
         result.update(zip(("updates","additions","removals","not_upgraded"),map(int,counts[0])))
-    if exit_code or len(counts)!=1:
+    if exit_code:
+        # Keep package dependency diagnostics, excluding arbitrary tool output and URLs.
+        detail = []
+        for line in text.splitlines():
+            line = line.strip()
+            if re.fullmatch(r"(?:[a-z0-9][a-z0-9+.:-]*\s*:\s*)?(?:PreDepends|Depends|Conflicts|Breaks): [A-Za-z0-9+:~.()=<>| _-]+", line):
+                detail.append(line[:300])
+        result["reason"] = " / ".join(detail[:4]) or "APT could not resolve the requested package versions."
+        return result
+    if len(counts) != 1:
+        result["status"] = "simulation_unverified"
         return result
     changes={}
     for line in text.splitlines():
@@ -141,7 +151,7 @@ def simulation(text,exit_code,inventory,pins,holds):
             return result
         if not line.startswith("Inst "):
             continue
-        m=re.fullmatch(r"Inst ([a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?)(?: \[([^\]]+)\])? \(([^ ]+)(?: .*)?\)",line)
+        m=re.fullmatch(r"Inst ([a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?)(?: \[([^\]]+)\])? \(([^ ]+)(?: [^\r\n]*)?\)(?: \[[-A-Za-z0-9+.:~ _]*\])*",line)
         if not m or not native_apt.VERSION.fullmatch(m[3]):
             result["status"]="simulation_unverified"
             return result

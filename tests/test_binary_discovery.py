@@ -37,6 +37,13 @@ class BinaryDiscoveryTests(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["status"],"binary_identity_unverified")
         self.assertEqual(result["threshold_lead_count"],0)
 
+    def test_apt_solver_diagnostics_and_transient_annotations(self):
+        result = b.simulation("  curl : Depends: libtest (>= 2) but 1 is to be installed", 1, {}, {}, set())
+        self.assertIn("libtest (>= 2)", result["reason"])
+        out, inventory, findings = self.fixture(False)
+        result = b.parse(out.replace("[amd64])", "[amd64]) []"), inventory, findings)
+        self.assertEqual(result["simulations"]["curl"]["status"], "existing_package_upgrades_only")
+
     def test_hold_downgrade_and_missing_pin(self):
         inventory={"curl":{"version":"2.0"}}
         line="1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\nInst curl [2.0] (3.0 Debian Backports [amd64])"

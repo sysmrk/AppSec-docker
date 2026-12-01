@@ -75,21 +75,20 @@ def image_history(conn, user: dict[str, Any], image_id: str, limit: int = 50) ->
 
 def compare(conn, left: str, right: str, limit: int = 100) -> dict[str, Any]:
     ids = [UUID(str(left)), UUID(str(right))]
-    rows = conn.execute("""
-        SELECT scan_id, vulnerability_id, severity, pkg_name, installed_version,
-               fixed_version, target
-        FROM vulnerabilities WHERE scan_id IN (%s,%s)
-    """, tuple(ids)).fetchall()
-    def key(row):
-        return (str(row["vulnerability_id"] or ""), str(row["pkg_name"] or ""), str(row["target"] or ""))
-    before = {key(r): dict(r) for r in rows if r["scan_id"] == ids[0]}
-    after = {key(r): dict(r) for r in rows if r["scan_id"] == ids[1]}
+    from .finding_comparison import compare_findings, scan_pair, stored_finding
+    from .remediation_audit import verified
+
+    before, after = scan_pair(conn, *ids)
+    if not verified(before) or not verified(after):
+        raise ValueError("Both scans must have completed with verified package inventory")
+    groups = {"Fixed": [], "Remaining": [], "Introduced": [], "Coverage unknown": []}
+    for old, new, state in compare_findings(before, after, True, include_low=True):
+        groups[state].append(new or old)
     cap = max(1, min(limit, 200))
     return {
-        "from_scan": str(ids[0]), "to_scan": str(ids[1]),
-        "fixed_count": len(before.keys() - after.keys()),
-        "remaining_count": len(before.keys() & after.keys()),
-        "introduced_count": len(after.keys() - before.keys()),
-        "fixed": [before[k] for k in sorted(before.keys() - after.keys())[:cap]],
-        "introduced": [after[k] for k in sorted(after.keys() - before.keys())[:cap]],
+        "from_scan": left, "to_scan": right,
+        "fixed_count": len(groups["Fixed"]), "remaining_count": len(groups["Remaining"]),
+        "introduced_count": len(groups["Introduced"]), "coverage_unknown_count": len(groups["Coverage unknown"]),
+        "fixed": [stored_finding(r) for r in groups["Fixed"][:cap]],
+        "introduced": [stored_finding(r) for r in groups["Introduced"][:cap]],
     }

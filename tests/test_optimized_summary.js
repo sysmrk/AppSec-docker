@@ -43,3 +43,9 @@ assert.deepEqual(values(plain,"phase-count"),["272","226"]);
 const pending=render({scans:[original],optimization:{state:"building"}});
 assert.deepEqual(values(pending,"phase-count"),["272","—"]);
 console.log("Optimized final scan cards, zero/unknown counts and separate Copa evidence verified.");
+
+const diff={original_scan_id:"original",patched_scan_id:"patched",fixed_count:99};
+const unchecked=render({scans:[original,patch],diffs:[diff]});
+assert.equal(all(unchecked,x=>x.className.includes("change-metric ")).length,0);
+const checked=render({scans:[original,patch],diffs:[{...diff,report_fixed_count:3,report_remaining_count:4,report_introduced_count:0,coverage_unknown_count:2}]});
+assert.equal(all(checked,x=>x.value.includes("2 findings could not be compared")).length,1);

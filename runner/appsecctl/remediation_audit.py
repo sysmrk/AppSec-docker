@@ -113,11 +113,13 @@ def analyze(payload: dict, *, benchmark: bool = False) -> dict:
     patches = payload.get("patches") or []
     patched_verified = verified(patched)
     patch = next((p for p in reversed(patches) if p.get("status") == "success"
+                  and ("source_scan_id" not in p or str(p["source_scan_id"]) == str(original["id"]))
                   and patched_verified and p.get("local_image_ref") == patched.get("image_ref")
                   and p.get("local_image_id") == patched["raw_report"]["_appsec"]["image_id"]), None)
     attempt = patch or (patches[-1] if patches else {})
     recorded = (attempt.get("execution_evidence") or {}).get("remediation_input")
-    if (attempt.get("execution_evidence") or {}).get("strategy") == "fleet_native_apt":
+    if (attempt.get("execution_evidence") or {}).get("strategy") in (
+            "fleet_native_apt", "fleet_native_ubuntu", "fleet_native_rpm", "fleet_native_apk"):
         result["input_status"] = "native_full_inventory"
     elif recorded is not None:
         result["input_status"] = "matches_expected" if expected is not None and recorded == expected else "mismatch"

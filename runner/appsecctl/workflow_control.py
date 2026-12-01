@@ -107,7 +107,7 @@ def advance(conn,job_id):
     if unattended and mode=="auto_patch" and row["mode"]=="continue_patch":
         # The patch job may have completed with no eligible update and already
         # closed the workflow. Do not attempt to publish a nonexistent image.
-        if row.get("decision")=="finish":
+        if row.get("no_candidate") or row.get("decision")=="finish":
             return
         destination=row.get("auto_destination")
         if destination:
