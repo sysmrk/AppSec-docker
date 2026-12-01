@@ -68,6 +68,14 @@ def main():
             with patch.object(native,"plan",return_value=plan),patch.object(native,"download",side_effect=download):
                 result=native.build(plan,{},plan["plan_sha256"],["debian"])
             outputs.append(result["candidate"])
+            records=result["package_provenance"]
+            assert set(records)==set(plan["updates"])
+            for name,record in records.items():
+                assert record["installed_identity_verified"] is True
+                assert record["binary_version"]==plan["updates"][name]["after"]
+                assert record["source_package"]==name
+                assert record["source_version"]==record["binary_version"]
+                assert record["archive_sha256"]==next(hashlib.sha256(deb.read_bytes()).hexdigest() for deb in new if deb.name.startswith(name+"_"))
             after=apt.inventory(result["candidate_image_id"])
             assert after["appsec-fixture-lib"]["version"]=="1.0-2"
             assert after["appsec-fixture-app"]["version"]=="1.0-2"
@@ -81,8 +89,8 @@ def main():
             with patch.object(native,"plan",return_value=plan),patch.object(native,"download",side_effect=incomplete):
                 try:
                     native.build(plan,{},plan["plan_sha256"],["debian"])
-                except subprocess.CalledProcessError:
-                    pass
+                except ValueError as exc:
+                    assert str(exc)=="Archive manifest does not match planned transaction"
                 else:
                     raise AssertionError("Incomplete approved archive set was accepted")
             print("Native upgrade regression: verified two real installed upgrades and HTTP parity; incomplete set rejected")

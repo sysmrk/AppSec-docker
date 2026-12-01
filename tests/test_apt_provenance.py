@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,7 +11,7 @@ class ProvenanceTests(unittest.TestCase):
             archive=Path(directory)/"test.deb"
             archive.write_bytes(b"fixture")
             updates={"libtest:amd64":{"before":"1.0-1","after":"2.0-1+b1"}}
-            digest="a"*64
+            digest=hashlib.sha256(archive.read_bytes()).hexdigest()
             def run(args, timeout):
                 self.assertEqual(args[0],"dpkg-deb")
                 return "libtest\t2.0-1+b1\tamd64\ttest (2.0-1)\n"
@@ -26,3 +27,6 @@ class ProvenanceTests(unittest.TestCase):
                 p.archive_manifest(directory,updates,{archive.name:digest},run,{"libtest:amd64":"b"*64})
             with self.assertRaises(ValueError):
                 p.verify_installed(records,"")
+            archive.write_bytes(b"modified")
+            with self.assertRaisesRegex(ValueError,"Archive content digest mismatch"):
+                p.archive_manifest(directory,updates,{archive.name:digest},run,{"libtest:amd64":digest})

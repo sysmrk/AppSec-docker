@@ -5,6 +5,7 @@ A digest from an approved index is not by itself evidence that a CVE is fixed.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -30,6 +31,12 @@ def archive_manifest(directory, updates, hashes, run, required=None):
         digest = hashes[path.name]
         if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
             raise ValueError("Invalid archive digest")
+        actual = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                actual.update(block)
+        if actual.hexdigest() != digest:
+            raise ValueError("Archive content digest mismatch")
         fields = run(["dpkg-deb", "--showformat="+ARCHIVE_FORMAT, "--show", str(path)], 30).rstrip("\n").split("\t")
         if len(fields) != 4:
             raise ValueError("Invalid archive control metadata")
