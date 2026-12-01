@@ -16,7 +16,7 @@ test "$(apk --print-arch)" = x86_64
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/cache"
-printf 'https://dl-cdn.alpinelinux.org/alpine/v%s/main\nhttps://dl-cdn.alpinelinux.org/alpine/v%s/community\n' "$1" "$1" > "$work/repositories"
+printf '%s/v%s/main\n%s/v%s/community\n' "$2" "$1" "$2" "$1" > "$work/repositories"
 apk --repositories-file "$work/repositories" --cache-dir "$work/cache" update >&2
 apk --repositories-file "$work/repositories" --cache-dir "$work/cache" upgrade --simulate
 echo '@@COMPLETE'
@@ -62,11 +62,16 @@ def discover(report):
             raise ValueError("Verified original scan required")
         image=evidence["image_id"]
         apt.inspect(image)
-        output=apt.run(["docker","run","--rm","--name",name,"--pull=never","--user","0:0",
-             "--cap-drop","ALL","--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
-             "--entrypoint","/bin/sh",image,"-ec",PROBE,"probe",release],180)
+        def probe(provider,repository):
+            try:
+                return apt.run(["docker","run","--rm","--name",name,"--pull=never","--user","0:0",
+                    "--cap-drop","ALL","--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
+                    "--entrypoint","/bin/sh",image,"-ec",PROBE,"probe",release,repository],180)
+            finally:
+                subprocess.run(["docker","rm","-f",name],check=False,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        output,provider,repository,attempts=apt.package_mirrors.try_ordered(apt.package_mirrors.alpine(),probe)
         result=parse(output)
-        result.update(release=release,repository="official Alpine main/community",message="Read-only APK simulation using image-provided Alpine keys; no archive verification, lifecycle check, security proof or installation.")
+        result.update(release=release,mirror=provider,repository=repository,mirror_attempts=attempts,message="Read-only APK simulation using image-provided Alpine keys; no archive verification, lifecycle check, security proof or installation.")
         return result
     except StopRequested:
         raise

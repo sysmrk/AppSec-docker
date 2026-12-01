@@ -1359,7 +1359,7 @@ def list_manual_workflows(
 
 class MirrorSettingsRequest(BaseModel):
     model_config=ConfigDict(extra="forbid")
-    mirrors: list[str] = Field(max_length=2)
+    mirrors: list[str] = Field(max_length=6)
 
 
 class OptimizationRequest(BaseModel):
@@ -1379,7 +1379,8 @@ class OptimizationDecision(BaseModel):
 def optimization_mirrors(user: dict[str, Any] = Depends(require_role("admin"))):
     from . import optimization, apt_optimization
     with db.connect() as conn:
-        return {"selected":optimization.mirrors(conn),"available":apt_optimization.MIRRORS,"enabled":optimization.enabled()}
+        return {"selected":optimization.mirrors(conn),"available":apt_optimization.package_mirrors.available_debian(),
+                "region":apt_optimization.package_mirrors.region(),"enabled":optimization.enabled()}
 
 
 @app.put("/api/optimization/mirrors")

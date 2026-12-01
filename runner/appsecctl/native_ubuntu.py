@@ -98,19 +98,9 @@ def plan(image,report):
     if base["Config"].get("User") not in ("","root","0","0:0",None):
         raise ValueError("Only root-default Ubuntu images supported")
     rows=apt.inventory(image)
-    name="appsec-ubuntu-probe-"+uuid4().hex
-    try:
-        if not CA_BUNDLE.is_file() or not CA_BUNDLE.stat().st_size:
-            raise ValueError("Trusted worker CA bundle unavailable")
-        apt.run(["docker","create","--pull=never","--name",name,"--user","0:0",
-                 "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
-                 "--entrypoint","/bin/sh",image,"-ec",PLAN,"lab",*ENDPOINTS],60)
-        apt.run(["docker","cp",str(CA_BUNDLE),name+":/tmp/appsec-ubuntu-ca.pem"],30)
-        output=apt.run(["docker","start","-a",name],300)
-        if apt.run(["docker","inspect","--format","{{.State.ExitCode}}",name]).strip()!="0":
-            raise ValueError("Ubuntu repository probe failed")
-    finally:
-        subprocess.run(["docker","rm","-f",name],check=False,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    def probe(provider,endpoints):
+        return _probe(image,endpoints)
+    output,mirror,endpoints,attempts=apt.package_mirrors.try_ordered(apt.package_mirrors.ubuntu(),probe)
     updates=native_apt.changes(output,rows,allow_unchanged=True)
     for n,v in updates.items():
         apt.container(image,'dpkg --compare-versions "$1" lt "$2"',[v["before"],v["after"]])
@@ -118,16 +108,37 @@ def plan(image,report):
         if selection.split()[-1]!="install":
             raise ValueError("Ubuntu package not eligible for upgrade")
     result={"schema":native_apt.SCHEMA,"backend":"native_ubuntu","release":"24.04","image_id":image,
-            "mirror":MIRROR,"mirror_priority":[MIRROR],"updates":updates,"inventory":rows,
+            "mirror":mirror,"mirror_priority":[mirror],"repository_endpoints":list(endpoints),"mirror_attempts":attempts,
+            "updates":updates,"inventory":rows,
             "report_sha256":hashlib.sha256(audit.input_bytes(report)).hexdigest(),"publication_authorized":False}
     result["plan_sha256"]=apt.plan_digest(result)
     return result
 
+
+def _probe(image,endpoints):
+    name="appsec-ubuntu-probe-"+uuid4().hex
+    try:
+        if not CA_BUNDLE.is_file() or not CA_BUNDLE.stat().st_size:
+            raise ValueError("Trusted worker CA bundle unavailable")
+        apt.run(["docker","create","--pull=never","--name",name,"--user","0:0",
+                 "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
+                 "--entrypoint","/bin/sh",image,"-ec",PLAN,"lab",*endpoints],60)
+        apt.run(["docker","cp",str(CA_BUNDLE),name+":/tmp/appsec-ubuntu-ca.pem"],30)
+        output=apt.run(["docker","start","-a",name],300)
+        if apt.run(["docker","inspect","--format","{{.State.ExitCode}}",name]).strip()!="0":
+            raise ValueError("Ubuntu repository probe failed")
+    finally:
+        subprocess.run(["docker","rm","-f",name],check=False,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    return output
+
 def build(data):
     if data["plan_sha256"]!=apt.plan_digest(data) or data.get("backend")!="native_ubuntu":
         raise ValueError("Ubuntu exact plan digest mismatch")
+    endpoints=apt.package_mirrors.ubuntu().get(data["mirror"])
+    if endpoints is None or list(endpoints)!=data.get("repository_endpoints"):
+        raise ValueError("Ubuntu mirror authorization changed")
     return native_apt._build_exact(data,generic=True,
-        downloader=lambda image,updates,dest:native_apt.download(image,MIRROR,updates,dest,script=DOWNLOAD,endpoints=ENDPOINTS,ca_bundle=CA_BUNDLE))
+        downloader=lambda image,updates,dest:native_apt.download(image,data["mirror"],updates,dest,script=DOWNLOAD,endpoints=endpoints,ca_bundle=CA_BUNDLE))
 
 def attempt(image,report):
     if not enabled() or not independent_scan.enabled():

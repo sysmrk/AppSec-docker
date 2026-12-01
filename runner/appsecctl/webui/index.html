@@ -207,14 +207,11 @@
         <section id="view-registries" class="view" hidden>
           <section id="package-source-settings" class="panel form-panel">
             <h2>Package repositories</h2>
-            <p class="hint">Debian APT mirrors only. Ubuntu, Alpine and RPM trials use separately approved official sources. Scanner databases and container image registries have separate settings.</p>
+            <p class="hint">Select the Debian APT priority list. The Iran profile uses domestic, distribution-specific repositories; no automatic international fallback. Scanner DBs and container registries have separate settings.</p>
             <label for="package-mirror-choice">Approved mirror priority</label>
             <select id="package-mirror-choice">
               <option value="">Disabled — no package repository egress</option>
-              <option value="tuna">TUNA only (recommended for restricted networks)</option>
-              <option value="tuna,debian">TUNA first, official Debian on transport failure</option>
-              <option value="debian">Official Debian only</option>
-              <option value="debian,tuna">Official Debian first, TUNA on transport failure</option>
+              <option value="arvan,mobinhost,iut,iranserver">Iran priority: Arvan → MobinHost → IUT → IranServer</option>
             </select>
             <button type="button" id="save-package-mirrors" class="primary">Save package repositories</button>
             <p id="package-mirror-feedback" class="hint" role="status"></p>

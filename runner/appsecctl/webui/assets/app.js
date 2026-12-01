@@ -1320,8 +1320,21 @@
   $("auto-push").addEventListener("change",()=>{ $("auto-destination").disabled=!$("auto-push").checked; });
   async function loadPackageMirrors(){
     const data=await request("/api/optimization/mirrors");
-    $("package-mirror-choice").value=data.selected.join(",");
-    $("package-mirror-feedback").textContent=data.enabled?"Optimization enabled":"Optimization disabled on worker";
+    const choice=$("package-mirror-choice");
+    const selected=data.selected.join(",");
+    const available=Object.keys(data.available||{});
+    const names={arvan:"ArvanCloud",mobinhost:"MobinHost",iut:"Isfahan University of Technology",iranserver:"IranServer",tuna:"TUNA",debian:"Official Debian"};
+    choice.replaceChildren();
+    const add=(values,label)=>{const option=node("option","",label);option.value=values.join(",");choice.appendChild(option);};
+    add([],"Disabled — no Debian package repository egress");
+    const domestic=["arvan","mobinhost","iut","iranserver"].filter(x=>available.includes(x));
+    if(domestic.length)add(domestic,"Iran priority: "+domestic.map(x=>names[x]).join(" → "));
+    if(domestic.length>1)for(const first of domestic.slice(1))add([first,...domestic.filter(x=>x!==first)],"Iran priority: "+[first,...domestic.filter(x=>x!==first)].map(x=>names[x]).join(" → "));
+    for(const key of available)add([key],(names[key]||key)+" only");
+    if(available.includes("tuna")&&available.includes("debian")){add(["tuna","debian"],"TUNA → Official Debian");add(["debian","tuna"],"Official Debian → TUNA");}
+    if(selected&&data.selected.every(x=>available.includes(x))&&![...choice.options].some(o=>o.value===selected))add(data.selected,"Current: "+data.selected.map(x=>names[x]||x).join(" → "));
+    choice.value=selected;
+    $("package-mirror-feedback").textContent="Package region: "+(data.region||"global")+" · verified native repositories; optimization "+(data.enabled?"enabled":"disabled");
   }
   $("save-package-mirrors").addEventListener("click",async()=>{
     const value=$("package-mirror-choice").value;

@@ -120,7 +120,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 test ! -e /tmp/appsec-apk-output
 mkdir -p "$work/cache" /tmp/appsec-apk-output/x86_64
-printf '%s\n' "https://dl-cdn.alpinelinux.org/alpine/v$1/main" > "$work/repositories"
+repository="$3/v$1/main"
+printf '%s\n' "$repository" > "$work/repositories"
 apk_safe() {
     apk --keys-dir /tmp/appsec-apk-keys --repositories-file "$work/repositories" --cache-dir "$work/cache" --no-progress "$@"
 }
@@ -135,7 +136,7 @@ if test "$2" = 2; then
 else
     # APK v3 on these releases still serves signed v2 index/package format.
     # The local APK solver validates that index; never bypass signature checks.
-    wget -q -O /tmp/appsec-apk-output/x86_64/APKINDEX.tar.gz "https://dl-cdn.alpinelinux.org/alpine/v$1/main/x86_64/APKINDEX.tar.gz"
+    wget -q -O /tmp/appsec-apk-output/x86_64/APKINDEX.tar.gz "$repository/x86_64/APKINDEX.tar.gz"
 fi
 printf '%s\n' /tmp/appsec-apk-output > "$work/local-repositories"
 echo "APK_STAGE: simulate transaction against frozen local index" >&2
@@ -167,7 +168,10 @@ apk --keys-dir /tmp/appsec-apk-keys verify /tmp/appsec-apk-output/x86_64/*.apk >
 test "$(du -sk /tmp/appsec-apk-output | cut -f1)" -le 524288
 '''
 
-def stage(image,keys,dest,rows,release=RELEASE):
+def stage(image,keys,dest,rows,release=RELEASE,*,repository=None):
+    repository=repository or next(iter(apt.package_mirrors.alpine().values()))
+    if repository not in apt.package_mirrors.alpine().values():
+        raise ValueError("Alpine mirror not allowed in active region")
     name="appsec-apk-stage-"+uuid4().hex
     try:
         with tempfile.TemporaryDirectory(prefix="appsec-apk-keys-") as tmp:
@@ -176,11 +180,13 @@ def stage(image,keys,dest,rows,release=RELEASE):
                 (keydir/k).write_bytes(data)
             apt.run(["docker","create","--name",name,"--pull=never","--user","0:0",
                      "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
-                     "--entrypoint","/bin/sh",image,"-ec",STAGE,"stage",release,SUPPORTED[release][0]],60)
+                     "--entrypoint","/bin/sh",image,"-ec",STAGE,"stage",release,SUPPORTED[release][0],repository],60)
             apt.run(["docker","cp",str(keydir),name+":/tmp/appsec-apk-keys"],30)
             try:
                 output=apt.run(["docker","start","-a",name],420)
             except subprocess.CalledProcessError as exc:
+                if apt.package_mirrors.transport_error(exc):
+                    raise
                 # CI prints the bounded diagnostic; worker safe_message sanitizes it.
                 raise RuntimeError("APK staging failed: "+str(exc.stderr or "")[-4096:]) from exc
             if apt.run(["docker","inspect","--format","{{.State.ExitCode}}",name]).strip()!="0":
@@ -225,9 +231,10 @@ def build(image,report,root=ROOT):
             ctx=Path(tmp)
             repo=ctx/"repository";repo.mkdir()
             job_watch.emit("apk_plan")
-            updates=stage(image,keys,repo,before["packages"],release)
+            updates,provider,repository,attempts=apt.package_mirrors.try_ordered(
+                apt.package_mirrors.alpine(),lambda name,url:stage(image,keys,repo,before["packages"],release,repository=url))
             if not updates:
-                return None,{"status":"no_updates","backend":"native_apk","release":release,"publication_authorized":False}
+                return None,{"status":"no_updates","backend":"native_apk","release":release,"mirror":provider,"repository":repository,"mirror_attempts":attempts,"publication_authorized":False}
             hashes=verify_stage(repo,updates)
             if policy(root,release)[0]!=trust:
                 raise ValueError("Alpine trust policy changed")
@@ -246,6 +253,7 @@ def build(image,report,root=ROOT):
                 "apk --keys-dir /tmp/appsec-keys verify /tmp/appsec-repository/x86_64/*.apk; "
                 "apk --keys-dir /tmp/appsec-keys --repositories-file \"$work/repositories\" --cache-dir \"$work/cache\" --no-network upgrade --no-self-upgrade\n")
             plan={"backend":"native_apk","release":release,"image_id":image,"updates":updates,"inventory":before,
+                  "mirror":provider,"repository":repository,"mirror_attempts":attempts,
                   "key_policy_sha256":trust,"signed_index_sha256":hashes["APKINDEX.tar.gz"],"archives_sha256":hashes,
                   "publication_authorized":False}
             plan["plan_sha256"]=apt.plan_digest(plan)

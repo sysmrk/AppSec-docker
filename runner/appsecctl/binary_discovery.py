@@ -436,6 +436,7 @@ def discover(image,report,plan):
     if len(inventory)>2000 or any(not apt.PKG.fullmatch(n) or (":" in n and not n.endswith(":amd64")) for n in inventory):
         raise ValueError("Unsupported inventory size or architecture")
     mirror=plan["mirror"]
+    apt.package_mirrors.require_debian(mirror)
     release=vendor.RELEASES[str(report["Metadata"]["OS"]["Name"]).split(".")[0]]
     main,security=apt.MIRRORS[mirror]
     selected,unmatched=version_targets.targets(report,plan)
