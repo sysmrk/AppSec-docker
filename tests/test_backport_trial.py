@@ -116,3 +116,28 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(t.select(plan,first)["version_rank"],2)
         second["fallback_blocked_groups"]={"test":"incomplete_source_group"}
         self.assertIsNone(t.select(plan,first))
+
+    def test_strictly_newer_backports_can_supersede_stable_pin(self):
+        plan={"image_id":"sha256:"+"a"*64,"mirror":"tuna",
+              "inventory":{"libtest":{"version":"1.0"},"other":{"version":"1.0"}},
+              "updates":{"libtest":{"before":"1.0","after":"1.1"},
+                         "other":{"before":"1.0","after":"1.1"}}}
+        row={"package":"libtest","installed_source":"test","source_package":"test","before":"1.0",
+             "candidate":"2.0~bpo13+1","status":"signed_binary_found","security_status":"unverified",
+             "sha256":"c"*64,"threshold_leads":[],"original_advisory_ids":["CVE-2026-1234"]}
+        catalog={"status":"completed","mirror":"tuna","candidates":[row],"simulations":{
+            "test":{"status":"existing_package_upgrades_only","changes":{"libtest":{"before":"1.0","after":row["candidate"]}}}}}
+        chosen=t.select(plan,catalog)
+        self.assertIsNotNone(chosen)
+        stable={"base_image_id":plan["image_id"],"updated_packages":plan["updates"],
+                "package_provenance":{n:{"archive_sha256":digest*64,"binary_version":"1.1",
+                    "installed_identity_verified":True} for n,digest in [("libtest","a"),("other","b")]}}
+        self.assertEqual(t.cumulative_archive_pins(plan,stable,chosen),{"libtest":"c"*64,"other":"b"*64})
+        self.assertEqual(t.incremental_updates(plan,chosen["updates"])["libtest"]["before"],"1.1")
+        self.assertEqual(chosen["updates"]["libtest"]["before"],"1.0")
+        for version in ("1.1","1.0"):
+            row["candidate"]=version
+            catalog["simulations"]["test"]["changes"]["libtest"]["after"]=version
+            self.assertIsNone(t.select(plan,catalog))
+        with self.assertRaises(ValueError):
+            t.cumulative_archive_pins(plan,None,chosen)

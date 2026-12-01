@@ -98,3 +98,20 @@ class BinaryDiscoveryTests(unittest.TestCase):
         self.assertEqual(result["alternative_catalogs"][0]["fallback_blocked_groups"]["curl"],"incomplete_source_group")
         with self.assertRaises(ValueError):
             b.parse_version_rounds("@@VERSIONROUND\t1\n"+first,inventory,findings)
+
+    def test_official_repository_catalog_all_fix_statuses_and_versions(self):
+        inventory={"libtest:amd64":{"version":"1:1.0"},"other":{"version":"1.0"}}
+        selected={"libtest:amd64":{"advisory_ids":["CVE-2026-1234"]},"other":{"advisory_ids":["CVE-2026-1235"]}}
+        data="\n".join(["@@REPO\tlibtest\t1:1.0\ttrixie/main\tamd64",
+            "@@REPO\tlibtest\t1:1.1\ttrixie-security/main\tamd64",
+            "@@REPO\tlibtest\t1:2.0~bpo13+1\ttrixie-backports/main\tamd64",
+            "@@REPO\tlibtest\t1:2.1~bpo13+1\ttrixie-backports/main\tamd64",
+            "@@REPO\tother\t1.0\ttrixie/main\tall"])
+        result=b.parse_repository_catalog(data,inventory,selected,"trixie")
+        self.assertEqual(result["vulnerable_binaries_with_newer_version"],1)
+        self.assertEqual(result["vulnerable_binaries_without_newer_version"],1)
+        self.assertEqual(result["packages"][0]["newer_versions"]["trixie-backports"],["1:2.1~bpo13+1","1:2.0~bpo13+1"])
+        self.assertFalse(result["installation_authorized"])
+        with self.assertRaises(ValueError):
+            b.parse_repository_catalog(data.replace("trixie-security/main","sid/main"),inventory,selected,"trixie")
+        self.assertEqual(b.parse_repository_catalog("@@REPO_LIMIT",inventory,selected,"trixie")["status"],"limit_exceeded")

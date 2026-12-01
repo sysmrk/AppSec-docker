@@ -171,6 +171,18 @@ def fleet_section(original, execution):
         scope=binary.get("version_target_summary") or {}
         if scope:
             binary_html+='<p>Version discovery: '+e(scope.get("matched_vulnerable_binaries"))+' vulnerable binaries matched · '+e(scope.get("binaries_with_no_fixed_version_findings"))+' with findings lacking FixedVersion · '+e(scope.get("matched_binaries_with_signed_candidate"))+' with signed newer candidates · '+e(scope.get("unmatched_finding_occurrences"))+' unmatched occurrences. FixedVersion is not a trial prerequisite.</p>'
+        catalog=binary.get("official_repository_catalog") or {}
+        if catalog:
+            binary_html+='<h3>Official repository version availability</h3><p>'+e(catalog.get("status"))+' · With newer version: '+e(catalog.get("vulnerable_binaries_with_newer_version"))+' · Without newer version: '+e(catalog.get("vulnerable_binaries_without_newer_version"))+'</p><p class="muted">Versions listed in authenticated repository indexes; not an installation decision or a verified fix.</p><details><summary>All matched vulnerable packages</summary><div class="table-scroll"><table><thead><tr><th>Package</th><th>Installed</th>'
+            for suite in catalog.get("suites") or []:
+                binary_html+='<th>'+e(suite)+'</th>'
+            binary_html+='</tr></thead><tbody>'
+            for row in catalog.get("packages") or []:
+                binary_html+='<tr><td>'+e(row.get("package"))+'</td><td>'+e(row.get("installed_version"))+'</td>'
+                for suite in catalog.get("suites") or []:
+                    binary_html+='<td>'+e(", ".join((row.get("newer_versions") or {}).get(suite) or []) or "—")+'</td>'
+                binary_html+='</tr>'
+            binary_html+='</tbody></table></div></details>'
         for source,sim in sorted((binary.get("simulations") or {}).items()):
             binary_html+='<p>'+e(source)+': '+e(sim.get("status"))+' · upgrades: '+e(sim.get("updates"))+' · additions: '+e(sim.get("additions"))+' · removals: '+e(sim.get("removals"))+(' · '+e(sim["reason"]) if sim.get("reason") else '')+'</p>'
             closure=sim.get("closure_review") or {}
@@ -218,6 +230,8 @@ def fleet_section(original, execution):
             binary_html+='<p>Accepted groups: '+e(trial.get("accepted_group_count"))+' · '+e(", ".join(trial.get("accepted_groups") or []) or "—")+' · Eligible groups not attempted: '+e(trial.get("unattempted_group_count"))+' · Eligible version options: '+e(trial.get("eligible_version_options"))+'</p>'
         for attempt in trial.get("attempts") or []:
             binary_html+='<p>Attempt: '+e(attempt.get("source"))+' · Version rank: '+e(attempt.get("version_rank"))+' · '+e(attempt.get("status"))+' · '+e(attempt.get("message"))+' · Blockers: '+e(", ".join(attempt.get("blockers") or []) or "—")+'</p>'
+            if attempt.get("superseded_packages"):
+                binary_html+='<p>Previously upgraded packages advanced again: '+e(", ".join(attempt["superseded_packages"]))+'</p>'
             for row in attempt.get("target_observations") or []:
                 binary_html+='<p>Trial package: '+e(row.get("package"))+' · '+e(row.get("before_version"))+' → '+e(row.get("candidate_version"))+' · Remaining raw advisory IDs: '+e(", ".join(row.get("remaining_advisory_ids") or []) or "—")+' · No longer reported (not verified fixed): '+e(", ".join(row.get("no_longer_reported_ids") or []) or "—")+' · Newly reported: '+e(", ".join(row.get("newly_reported_ids") or []) or "—")+'</p>'
     records=(execution.get("native_candidate") or {}).get("package_provenance") or {}

@@ -53,6 +53,22 @@ EOF
 export APT_CONFIG="$work/apt.conf"
 apt-get update >&2
 apt-cache madison "$@" > "$work/madison"
+# Catalog the authenticated source memberships independently of trial selection.
+# This is not an assertion that the package is fixed or installable.
+awk -F '|' -v main="$main" -v security="$security" -v suite="$suite" '
+function trim(x){gsub(/^[[:space:]]+|[[:space:]]+$/,"",x);return x}
+NF==3 {s=trim($3);n=split(s,a,/[[:space:]]+/);
+if(n!=4 || (a[3]!="amd64" && a[3]!="all") || a[4]!="Packages")next;
+if(((a[1]==main || a[1]==main "/") &&
+(a[2]==suite "/main" || a[2]==suite "-updates/main" || a[2]==suite "-backports/main")) ||
+((a[1]==security || a[1]==security "/") && a[2]==suite "-security/main"))
+printf "@@REPO\t%s\t%s\t%s\t%s\n",trim($1),trim($2),a[2],a[3]}' "$work/madison" > "$work/catalog"
+if test "$(wc -l < "$work/catalog")" -gt 12000; then
+    echo '@@REPO_LIMIT'
+else
+    cat "$work/catalog"
+fi
+echo '@@ENDREPOSITORIES'
 awk -F '|' -v origin="$main" -v suite="$suite-backports/main" '
 function trim(x){gsub(/^[[:space:]]+|[[:space:]]+$/,"",x);return x}
 NF==3 {s=trim($3);n=split(s,a,/[[:space:]]+/);
@@ -304,6 +320,52 @@ def parse(output,inventory,findings):
             "threshold_lead_count":sum(len(c["threshold_leads"]) for c in candidates),
             "automatic_selection_count":0,"publication_authorized":False}
 
+def parse_repository_catalog(output,inventory,selected,release):
+    """List actual newer versions in the four configured official index suites."""
+    if release not in ("bookworm","trixie"):
+        raise ValueError("Unsupported repository catalog release")
+    suites=(release,release+"-updates",release+"-security",release+"-backports")
+    lines=output.splitlines()
+    if lines==["@@REPO_LIMIT"]:
+        return {"status":"limit_exceeded","suites":list(suites),"packages":[],
+                "installation_authorized":False,"publication_authorized":False}
+    if len(lines)>12000:
+        raise ValueError("Repository catalog limit exceeded")
+    entries={n:{s:set() for s in suites} for n in selected}
+    for line in lines:
+        fields=line.split("\t")
+        if len(fields)!=5 or fields[0]!="@@REPO":
+            raise ValueError("Malformed repository catalog marker")
+        _,name,version,suite,arch=fields
+        if (suite not in {s+"/main" for s in suites} or arch not in ("amd64","all")
+                or not apt.PKG.fullmatch(name) or not native_apt.VERSION.fullmatch(version)):
+            raise ValueError("Invalid official index identity")
+        try:
+            key=apt.resolve(name,inventory)
+        except ValueError:
+            continue
+        if key not in entries or (":" in key and key.split(":")[1]!=arch):
+            continue
+        entries[key][suite.split("/")[0]].add(version)
+    from functools import cmp_to_key
+    def compare(a,b):
+        if vendor.ge(a,b) and vendor.ge(b,a):
+            return 0
+        return -1 if vendor.ge(a,b) else 1
+    rows=[]
+    for name,available in sorted(entries.items()):
+        installed=inventory[name]["version"]
+        versions={suite:sorted(values,key=cmp_to_key(compare)) for suite,values in available.items()}
+        newer={suite:[v for v in values if not vendor.ge(installed,v)] for suite,values in versions.items()}
+        rows.append({"package":name,"installed_version":installed,"available_versions":versions,
+                     "newer_versions":newer,"original_advisory_ids":selected[name]["advisory_ids"],
+                     "has_newer_version":any(newer.values()),"security_status":"not_assessed"})
+    return {"status":"completed","suites":list(suites),"packages":rows,
+            "vulnerable_binaries_with_newer_version":sum(r["has_newer_version"] for r in rows),
+            "vulnerable_binaries_without_newer_version":sum(not r["has_newer_version"] for r in rows),
+            "installation_authorized":False,"publication_authorized":False}
+
+
 def parse_version_rounds(output,inventory,findings):
     """Two independent, bounded probes against the same authenticated indexes."""
     parts=re.split(r"^@@VERSIONROUND\t([12])\n",output,flags=re.M)
@@ -383,7 +445,11 @@ def discover(image,report,plan):
              "--entrypoint","/bin/sh",image,"-ec",PROBE,"probe",main,security,release,*version_targets.ordered_inventory(inventory,selected)],420)
         evidence=(report.get("_appsec") or {}).get("fix_discovery") or {}
         findings=evidence.get("findings") or []
-        result=parse_version_rounds(output,inventory,findings)
+        catalog_text,marker,rounds=output.partition("@@ENDREPOSITORIES\n")
+        if not marker:
+            raise ValueError("Missing official repository catalog")
+        result=parse_version_rounds(rounds,inventory,findings)
+        result["official_repository_catalog"]=parse_repository_catalog(catalog_text,inventory,selected,release)
         for catalog in [result,*result["alternative_catalogs"]]:
             version_targets.annotate(catalog,selected,unmatched)
             catalog.update(mirror=mirror,suite=release+"-backports",repository=main,

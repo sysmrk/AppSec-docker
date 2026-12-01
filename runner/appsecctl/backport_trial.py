@@ -28,7 +28,11 @@ def _ranked_catalog(plan,catalog):
         if source=="curl" and (catalog.get("curl_upstream_review") or {}).get("status")!="completed":
             continue
         updates={c["package"]:{"before":c["before"],"after":c["candidate"]} for c in rows}
-        if updates!=sim.get("changes") or any(n in plan["updates"] for n in updates):
+        if updates!=sim.get("changes"):
+            continue
+        try:
+            incremental_updates(plan,updates)
+        except ValueError:
             continue
         if any(n not in plan["inventory"] or plan["inventory"][n]["version"]!=u["before"]
                or not apt.PKG.fullmatch(n) or not native_apt.VERSION.fullmatch(u["after"])
@@ -183,10 +187,23 @@ def attempt(plan,report,catalog,stable,authorized):
             cleanup(selected)
         raise
 
+def incremental_updates(plan,updates):
+    """A Backports version must advance the actual planned baseline, not just the original."""
+    result={}
+    for name,row in updates.items():
+        previous=plan["updates"].get(name)
+        if previous is not None and previous["before"]!=row["before"]:
+            raise ValueError("Original version differs from accepted transaction")
+        before=previous["after"] if previous is not None else row["before"]
+        if not vendor.ge(row["after"],before) or vendor.ge(before,row["after"]):
+            raise ValueError("Candidate does not advance accepted version")
+        result[name]={"before":before,"after":row["after"]}
+    return result
+
+
 def cumulative_archive_pins(plan,stable,chosen):
-    """Retain the exact archives of all previously accepted package upgrades."""
-    if set(plan["updates"]) & set(chosen["updates"]):
-        raise ValueError("Backports candidate overlaps an accepted package")
+    """Keep accepted archives pinned except explicitly superseded newer versions."""
+    incremental_updates(plan,chosen["updates"])
     pins=dict(chosen["archive_hashes"])
     if set(pins)!=set(chosen["updates"]) or any(not re.fullmatch(r"[a-f0-9]{64}",h) for h in pins.values()):
         raise ValueError("Incomplete new archive pins")
@@ -205,7 +222,8 @@ def cumulative_archive_pins(plan,stable,chosen):
                 or row.get("binary_version")!=plan["updates"][name]["after"]
                 or not re.fullmatch(r"[a-f0-9]{64}",digest)):
             raise ValueError("Accepted baseline archive identity mismatch")
-        pins[name]=digest
+        if name not in chosen["updates"]:
+            pins[name]=digest
     return pins
 
 
@@ -215,6 +233,7 @@ def _attempt_one(plan,report,stable,chosen):
     try:
         job_watch.emit("backport_trial")
         pins=cumulative_archive_pins(plan,stable,chosen)
+        incremental=incremental_updates(plan,chosen["updates"])
         combined={**plan,"updates":{**plan["updates"],**chosen["updates"]}}
         combined["plan_sha256"]=apt.plan_digest(combined)
         release=vendor.RELEASES[str(report["Metadata"]["OS"]["Name"]).split(".")[0]]
@@ -224,6 +243,8 @@ def _attempt_one(plan,report,stable,chosen):
         # independently matched signed index record. Preserve its evidence level.
         if stable:
             for name,old in stable["package_provenance"].items():
+                if name in chosen["updates"]:
+                    continue
                 row=trial["package_provenance"][name]
                 row["approved_index_digest_matched"]=old.get("approved_index_digest_matched",False)
                 row["repository_origin_status"]=old.get("repository_origin_status","not_independently_recorded")
@@ -243,10 +264,11 @@ def _attempt_one(plan,report,stable,chosen):
         if prior is not None and prior!=snapshot:
             result["status"]="rejected"
             result["blockers"].append("cumulative_scanner_snapshot_changed")
-        result.update(source=chosen["source"],updates=chosen["updates"],
+        result.update(source=chosen["source"],updates=incremental,
+                      superseded_packages=sorted(set(plan["updates"]) & set(chosen["updates"])),
                       selection_basis=chosen["selection_basis"],original_advisory_ids=chosen["original_advisory_ids"],
                       original_no_fixed_version_ids=chosen["original_no_fixed_version_ids"],
-                      target_observations=version_targets.observations(reports,chosen["updates"]),trivy_db_files_sha256=hashes,
+                      target_observations=version_targets.observations(reports,incremental),trivy_db_files_sha256=hashes,
                       trivy_image_id=scanner,independent_db_files_sha256=ind_a.get("db_files_sha256"),
                       baseline_image_id=baseline,trial_image_id=trial["candidate_image_id"],
                       trial_plan_sha256=combined["plan_sha256"])
