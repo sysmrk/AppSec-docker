@@ -227,11 +227,13 @@ def fleet_section(original, execution):
         binary_html+='<h3>Local Backports trial</h3><p>'+e(trial.get("status"))+' · '+e(trial.get("source"))+' · '+e(trial.get("message"))+'</p>'
         binary_html+='<p>Incremental reduction: Trivy '+e(trial.get("trivy_net_reduction"))+' · Grype '+e(trial.get("grype_net_reduction"))+' · Blockers: '+e(", ".join(trial.get("blockers") or []) or "—")+'</p>'
         if "accepted_group_count" in trial:
-            binary_html+='<p>Accepted groups: '+e(trial.get("accepted_group_count"))+' · '+e(", ".join(trial.get("accepted_groups") or []) or "—")+' · Eligible groups not attempted: '+e(trial.get("unattempted_group_count"))+' · Eligible version options: '+e(trial.get("eligible_version_options"))+'</p>'
+            binary_html+='<p>Accepted groups: '+e(trial.get("accepted_group_count"))+' · '+e(", ".join(trial.get("accepted_groups") or []) or "—")+' · Eligible groups not attempted: '+e(trial.get("unattempted_group_count"))+' · Eligible version options: '+e(trial.get("eligible_version_options"))+' · Trial budget: '+e(trial.get("trial_limit"))+'</p>'
         if trial.get("contains_version_only_steps"):
-            binary_html+='<p class="muted">Local version-only upgrades retained: '+e(", ".join(trial.get("version_only_groups") or []))+' · Neither scanner showed an incremental finding reduction for these steps. No verified fix or production approval.</p>'
+            binary_html+='<p class="muted">Local version-only upgrades retained: '+e(", ".join(trial.get("version_only_groups") or []))+' · These steps had unchanged findings or incomplete upstream review. No verified fix or production approval.</p>'
         for attempt in trial.get("attempts") or []:
             binary_html+='<p>Attempt: '+e(attempt.get("source"))+' · Version rank: '+e(attempt.get("version_rank"))+' · '+e(attempt.get("status"))+' · '+e(attempt.get("message"))+' · Blockers: '+e(", ".join(attempt.get("blockers") or []) or "—")+'</p>'
+            if attempt.get("upstream_review_status"):
+                binary_html+='<p>Upstream review: '+e(attempt["upstream_review_status"])+'</p>'
             if attempt.get("security_assessment"):
                 binary_html+='<p>Security observation: '+e(attempt["security_assessment"])+' · Trivy net reduction: '+e(attempt.get("trivy_net_reduction"))+' · Grype net reduction: '+e(attempt.get("grype_net_reduction"))+'</p>'
             if attempt.get("added_dependencies"):
@@ -410,7 +412,7 @@ def render(resource_id: str, payload: dict[str, Any]) -> str:
                   "Scanner thresholds are advisory. V4 native candidates cannot be published; workload compatibility and security improvement are not established by installation alone.")
         if (local_evidence.get("native_candidate") or {}).get("contains_version_only_steps"):
             advisory=("Local version-only candidate — security improvement unverified","neutral",
-                      "One or more upgrades had unchanged scanner findings. All remaining findings remain in scope. Publication is blocked.")
+                      "One or more upgrades had unchanged scanner findings or incomplete upstream review. All remaining findings remain in scope. Publication is blocked.")
     original_total = sum(number(original.get(field)) for _,field,_ in SEVERITIES) if original and original.get("status") == "success" else None
     patched_total = sum(number(patched.get(field)) for _,field,_ in SEVERITIES) if patched and patched.get("status") == "success" else None
     value = lambda x: str(x) if x is not None else "—"

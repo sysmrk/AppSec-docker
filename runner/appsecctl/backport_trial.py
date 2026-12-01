@@ -10,6 +10,16 @@ def enabled():
     return os.getenv("APPSEC_V4_BACKPORT_TRIAL","false").lower()=="true"
 
 MAX_TRIALS = 4
+MAX_CONFIGURED_TRIALS = 24
+
+
+def trial_limit():
+    value=os.getenv("APPSEC_V4_BACKPORT_MAX_TRIALS",str(MAX_TRIALS))
+    if not re.fullmatch(r"[0-9]{1,2}",value) or not 1<=int(value)<=MAX_CONFIGURED_TRIALS:
+        raise ValueError("APPSEC_V4_BACKPORT_MAX_TRIALS must be between 1 and 24")
+    return int(value)
+
+
 LOCAL_RETAINED = ("selected_local_candidate","selected_local_version_only")
 
 
@@ -60,7 +70,10 @@ def _ranked_catalog(plan,catalog):
             c.get("status")!="signed_binary_found" or c.get("security_status")=="UPSTREAM_REGRESSION_LEAD" or
             c.get("source_package")!=source or not re.fullmatch(r"[a-f0-9]{64}",c.get("sha256") or "") for c in rows):
             continue
-        if source=="curl" and (catalog.get("curl_upstream_review") or {}).get("status")!="completed":
+        upstream_review_status=(catalog.get("curl_upstream_review") or {}).get("status","unavailable") if source=="curl" else "not_assessed"
+        if source=="curl" and upstream_review_status!="completed" and not version_only_enabled():
+            continue
+        if source=="curl" and (catalog.get("curl_upstream_review") or {}).get("new_exposure_ids"):
             continue
         updates={c["package"]:{"before":c["before"],"after":c["candidate"]} for c in rows}
         if any(n not in plan["inventory"] or plan["inventory"][n]["version"]!=u["before"]
@@ -89,6 +102,7 @@ def _ranked_catalog(plan,catalog):
                             "archive_hashes":pins,
                             "required_hashes":sorted(pins.values()),
                             "dependency_closure_required":closure_required,
+                            "upstream_review_status":upstream_review_status,
                             "original_advisory_ids":sorted(ids),
                             "original_no_fixed_version_ids":sorted(missing),
                             "unique_advisory_leads":len(leads),
@@ -199,6 +213,7 @@ def attempt(plan,report,catalog,stable,authorized):
         return stable,{"status":"disabled"}
     if not independent_scan.enabled():
         return stable,{"status":"blocked","message":"Independent scanning required"}
+    limit=trial_limit()
     ranked=ranked_candidates(plan,catalog)
     if not ranked or plan["mirror"] not in authorized:
         return stable,{"status":"not_attempted","message":"No eligible signed source group or approved mirror"}
@@ -215,12 +230,13 @@ def attempt(plan,report,catalog,stable,authorized):
             if chosen["source"] in accepted_groups:
                 skipped_alternatives+=1
                 continue
-            if len(attempts)>=MAX_TRIALS:
+            if len(attempts)>=limit:
                 break
             job_watch.checkpoint()
             candidate,result=_attempt_one(current_plan,report,selected,chosen)
             attempts.append({**result,"version_rank":chosen.get("version_rank",1),
-                             "source":chosen["source"],"requested_updates":chosen.get("updates",{})})
+                             "source":chosen["source"],"requested_updates":chosen.get("updates",{}),
+                             "upstream_review_status":chosen.get("upstream_review_status","not_assessed")})
             attempted_sources.add(chosen["source"])
             if result["status"] not in LOCAL_RETAINED:
                 continue
@@ -234,7 +250,7 @@ def attempt(plan,report,catalog,stable,authorized):
             if previous is not None and previous is not stable:
                 cleanup(previous)
         eligible_sources={c["source"] for c in ranked}
-        summary={"attempts":attempts,"eligible_groups":len(eligible_sources),"trial_limit":MAX_TRIALS,
+        summary={"attempts":attempts,"eligible_groups":len(eligible_sources),"trial_limit":limit,
                  "eligible_version_options":len(ranked),"skipped_alternatives":skipped_alternatives,
                  "accepted_groups":accepted_groups,"accepted_group_count":len(accepted_groups),
                  "version_only_groups":version_only_groups,
@@ -332,6 +348,13 @@ def _attempt_one(plan,report,stable,chosen):
         new_dependencies=sorted(n for n,u in incremental.items() if u["before"] is None)
         result=gate(reports,ind_a,ind_b,additions=new_dependencies,allow_version_only=version_only_enabled())
         result["added_dependencies"]=new_dependencies
+        result["upstream_review_status"]=chosen.get("upstream_review_status","not_assessed")
+        # A missing optional upstream feed does not establish a fix. Keep
+        # even a reducing trial labelled unverified in the explicit local lab.
+        if (chosen["source"]=="curl" and result["upstream_review_status"]!="completed"
+                and result["status"]=="selected_local_candidate"):
+            result["status"]="selected_local_version_only"
+            result["security_assessment"]="observed_reduction_upstream_evidence_unavailable"
         # Compare each incremental step using the same snapshots. If an earlier
         # accepted trial used different inputs, do not claim a cumulative win.
         snapshot={"trivy_db_files_sha256":hashes,"trivy_image_id":scanner,
