@@ -3,7 +3,7 @@ import os
 import re
 import subprocess
 from . import apt_optimization as apt, binary_discovery as binary, native_apt, fix_discovery as vendor
-from . import independent_scan, remediation_audit as audit, candidate_review, job_watch, version_targets
+from . import independent_scan, remediation_audit as audit, candidate_review, job_watch, version_targets, dependency_trial, dependency_review
 
 def enabled():
     return os.getenv("APPSEC_V4_BACKPORT_TRIAL","false").lower()=="true"
@@ -21,23 +21,28 @@ def _ranked_catalog(plan,catalog):
         if source in (catalog.get("fallback_blocked_groups") or {}):
             continue
         sim=(catalog.get("simulations") or {}).get(source) or {}
-        if sim.get("status")!="existing_package_upgrades_only" or any(
+        if sim.get("status") not in ("existing_package_upgrades_only","dependency_additions_not_authorized") or any(
             c.get("status")!="signed_binary_found" or c.get("security_status")=="UPSTREAM_REGRESSION_LEAD" or
             c.get("source_package")!=source or not re.fullmatch(r"[a-f0-9]{64}",c.get("sha256") or "") for c in rows):
             continue
         if source=="curl" and (catalog.get("curl_upstream_review") or {}).get("status")!="completed":
             continue
         updates={c["package"]:{"before":c["before"],"after":c["candidate"]} for c in rows}
-        if updates!=sim.get("changes"):
-            continue
-        try:
-            incremental_updates(plan,updates)
-        except ValueError:
-            continue
         if any(n not in plan["inventory"] or plan["inventory"][n]["version"]!=u["before"]
                or not apt.PKG.fullmatch(n) or not native_apt.VERSION.fullmatch(u["after"])
                or not vendor.ge(u["after"],u["before"]) or vendor.ge(u["before"],u["after"])
                for n,u in updates.items()):
+            continue
+        roots=updates
+        pins={c["package"]:c["sha256"] for c in rows}
+        closure_required=updates!=sim.get("changes") or sim.get("status")!="existing_package_upgrades_only"
+        try:
+            if closure_required:
+                updates,pins=dependency_trial.transaction(plan,roots,sim)
+                if any(pins.get(c["package"])!=c["sha256"] for c in rows):
+                    raise ValueError("Root archive digest mismatch")
+            incremental_updates(plan,updates)
+        except ValueError:
             continue
         ids={v for c in rows for v in c.get("original_advisory_ids") or []}
         missing={v for c in rows for v in c.get("original_no_fixed_version_ids") or []}
@@ -46,8 +51,9 @@ def _ranked_catalog(plan,catalog):
         if ids:
             ranked.append(((-severity,-len(ids),-len(leads),source),
                            {"source":source,"updates":updates,
-                            "archive_hashes":{c["package"]:c["sha256"] for c in rows},
-                            "required_hashes":sorted(c["sha256"] for c in rows),
+                            "archive_hashes":pins,
+                            "required_hashes":sorted(pins.values()),
+                            "dependency_closure_required":closure_required,
                             "original_advisory_ids":sorted(ids),
                             "original_no_fixed_version_ids":sorted(missing),
                             "unique_advisory_leads":len(leads),
@@ -71,11 +77,11 @@ def select(plan,catalog):
     ranked=ranked_candidates(plan,catalog)
     return ranked[0] if ranked else None
 
-def archive_script(release):
+def archive_script(release, *, allow_additions=False):
     if release not in ("bookworm","trixie"):
         raise ValueError("Invalid release")
     prefix=binary.PROBE.split('apt-cache madison "$@"',1)[0]
-    return 'main=$1; security=$2; shift 2\nset -- "$main" "$security" '+release+' "$@"\n'+prefix+r'''
+    script='main=$1; security=$2; shift 2\nset -- "$main" "$security" '+release+' "$@"\n'+prefix+r'''
 : > "$work/expected"
 for pin do
     name=${pin%%=*}
@@ -99,8 +105,15 @@ mkdir -p /tmp/appsec-download
 cd /tmp/appsec-download
 apt-get download "$@"
 '''
+    if allow_additions:
+        script=script.replace("    old=$(dpkg-query -W -f='${Version}' \"$name\")\n    dpkg --compare-versions \"$old\" lt \"$ver\"\n    selection=$(dpkg --get-selections \"$name\")\n    if printf '%s\\n' \"$selection\" | grep -Eq '[[:space:]]hold$'; then exit 23; fi","    if old=$(dpkg-query -W -f='${Version}' \"$name\" 2>/dev/null); then\n        dpkg --compare-versions \"$old\" lt \"$ver\"\n        selection=$(dpkg --get-selections \"$name\")\n        if printf '%s\\n' \"$selection\" | grep -Eq '[[:space:]]hold$'; then exit 23; fi\n    fi")
+        script=script.replace('if($3 !~ /^\\[/ || $4 !~ /^\\(/)exit 1;','i=3;if($i~/^\\[/)i++;if($i!~/^\\(/)exit 1;')
+        script=script.replace('v=$4;','v=$i;')
+        script=script.replace('0 newly installed','[0-9]+ newly installed')
+        script=script.replace('apt-get -s --no-remove','apt-get -s -t "$suite-backports" --no-remove')
+    return script
 
-def gate(reports,ind_a,ind_b):
+def gate(reports,ind_a,ind_b,*,additions=()):
     comparison=audit.analyze({"scans":reports},benchmark=True)
     a,b=[r["raw_report"] for r in reports]
     ca,cb=candidate_review.counts(a),candidate_review.counts(b)
@@ -111,7 +124,7 @@ def gate(reports,ind_a,ind_b):
     blockers=[]
     if comparison["comparison"]!="benchmark_observed" or comparison.get("introduced")!=0:
         blockers.append("trivy_new_or_unverified_findings")
-    if inventory(a)!=inventory(b) or any(v.get("coverage_unknown") for v in comparison["cohorts"].values()):
+    if not dependency_trial.inventory_matches(inventory(a),inventory(b),additions) or any(v.get("coverage_unknown") for v in comparison["cohorts"].values()):
         blockers.append("inventory_coverage_changed")
     if any(g.get("observation")=="no_longer_detected_package_not_in_inventory" for g in comparison["groups"]):
         blockers.append("finding_package_missing")
@@ -119,7 +132,7 @@ def gate(reports,ind_a,ind_b):
         blockers.append("trivy_severity_regression")
     if diff.get("status")!="observed" or diff.get("introduced_count")!=0:
         blockers.append("independent_new_or_unverified_findings")
-    elif ind_a.get("package_types")!=ind_b.get("package_types") or any((ind_b.get("severity") or {}).get(s,0)>(ind_a.get("severity") or {}).get(s,0)
+    elif not dependency_trial.independent_inventory_matches(ind_a.get("package_types"),ind_b.get("package_types"),additions) or any((ind_b.get("severity") or {}).get(s,0)>(ind_a.get("severity") or {}).get(s,0)
              for s in set(ind_a.get("severity") or {})|set(ind_b.get("severity") or {})):
         blockers.append("independent_coverage_or_severity_regression")
     tr=sum(ca.values())-sum(cb.values())
@@ -195,7 +208,10 @@ def incremental_updates(plan,updates):
         if previous is not None and previous["before"]!=row["before"]:
             raise ValueError("Original version differs from accepted transaction")
         before=previous["after"] if previous is not None else row["before"]
-        if not vendor.ge(row["after"],before) or vendor.ge(before,row["after"]):
+        if before is None:
+            if not dependency_trial.enabled() or any(k.split(":")[0]==name.split(":")[0] for k in plan.get("inventory",{})):
+                raise ValueError("New dependency not authorized")
+        elif not vendor.ge(row["after"],before) or vendor.ge(before,row["after"]):
             raise ValueError("Candidate does not advance accepted version")
         result[name]={"before":before,"after":row["after"]}
     return result
@@ -237,8 +253,15 @@ def _attempt_one(plan,report,stable,chosen):
         combined={**plan,"updates":{**plan["updates"],**chosen["updates"]}}
         combined["plan_sha256"]=apt.plan_digest(combined)
         release=vendor.RELEASES[str(report["Metadata"]["OS"]["Name"]).split(".")[0]]
-        trial=native_apt._build_exact(combined,generic=True,archive_script=archive_script(release),
-                                      required_hashes=sorted(pins.values()),required_archive_sha256=pins)
+        cumulative_additions=[n for n,u in combined["updates"].items() if u["before"] is None]
+        if len(cumulative_additions)>dependency_review.MAX_ADDITIONS:
+            raise ValueError("Cumulative dependency addition budget exceeded")
+        if cumulative_additions and not dependency_trial.enabled():
+            raise ValueError("Dependency trials disabled")
+        trial=native_apt._build_exact(combined,generic=True,
+                                      archive_script=archive_script(release,allow_additions=bool(cumulative_additions)),
+                                      required_hashes=sorted(pins.values()),required_archive_sha256=pins,
+                                      allow_additions=bool(cumulative_additions))
         # Re-pinning a previously observed archive is not new proof of an
         # independently matched signed index record. Preserve its evidence level.
         if stable:
@@ -253,7 +276,9 @@ def _attempt_one(plan,report,stable,chosen):
         reports,hashes,scanner=offline_compare([baseline,trial["candidate_image_id"]],report["_appsec"]["scanner_image"])
         ind_a,_,_=independent_scan.scan(baseline,reports[0]["raw_report"])
         ind_b,_,_=independent_scan.scan(trial["candidate_image_id"],reports[1]["raw_report"])
-        result=gate(reports,ind_a,ind_b)
+        new_dependencies=sorted(n for n,u in incremental.items() if u["before"] is None)
+        result=gate(reports,ind_a,ind_b,additions=new_dependencies)
+        result["added_dependencies"]=new_dependencies
         # Compare each incremental step using the same snapshots. If an earlier
         # accepted trial used different inputs, do not claim a cumulative win.
         snapshot={"trivy_db_files_sha256":hashes,"trivy_image_id":scanner,

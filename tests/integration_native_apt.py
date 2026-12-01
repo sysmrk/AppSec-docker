@@ -93,7 +93,36 @@ def main():
                     assert str(exc)=="Archive manifest does not match planned transaction"
                 else:
                     raise AssertionError("Incomplete approved archive set was accepted")
-            print("Native upgrade regression: verified two real installed upgrades and HTTP parity; incomplete set rejected")
+            # Exercise actual Pre-Depends addition, using exact fixture archives
+            # and the same offline APT build path as a repository transaction.
+            dep=package(updates,"appsec-fixture-newdep","1.0-1")
+            app=package(updates,"appsec-fixture-app","1.0-3","appsec-fixture-newdep (= 1.0-1)")
+            baseline=result["candidate_image_id"]
+            closure={**plan,"image_id":baseline,"inventory":after,"updates":{
+                "appsec-fixture-app":{"before":"1.0-2","after":"1.0-3"},
+                "appsec-fixture-newdep":{"before":None,"after":"1.0-1"}}}
+            closure["plan_sha256"]=apt.plan_digest(closure)
+            pins={p.name.split("_")[0]:hashlib.sha256(p.read_bytes()).hexdigest() for p in (dep,app)}
+            def exact_download(image,requested,dest):
+                assert image==baseline and requested==closure["updates"]
+                for deb in (dep,app):
+                    shutil.copy2(deb,dest/deb.name)
+                return {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (dep,app)}
+            try:
+                native._build_exact(closure,generic=True,downloader=exact_download,required_archive_sha256=pins)
+            except ValueError as exc:
+                assert "New dependencies require" in str(exc)
+            else:
+                raise AssertionError("Unauthorized dependency addition")
+            added=native._build_exact(closure,generic=True,downloader=exact_download,
+                                      required_archive_sha256=pins,allow_additions=True)
+            outputs.append(added["candidate"])
+            assert added["added_dependencies"]==["appsec-fixture-newdep"]
+            assert apt.inventory(added["candidate_image_id"])["appsec-fixture-newdep"]["version"]=="1.0-1"
+            assert added["package_provenance"]["appsec-fixture-newdep"]["installed_identity_verified"]
+            assert apt.inventory(baseline)==after
+            assert v4_validation.matches(v4_validation.smoke(baseline),v4_validation.smoke(added["candidate_image_id"]))
+            print("Native upgrade regression: verified upgrades, exact authorized new dependency and HTTP parity; incomplete set rejected")
     finally:
         subprocess.run(["docker","image","rm",tag,*outputs],check=False,timeout=30)
 

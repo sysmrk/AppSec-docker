@@ -148,10 +148,21 @@ def build(plan_data,report,approved,authorized_mirrors,*,generic=False):
     return _build_exact(plan_data, generic=generic)
 
 
-def _build_exact(plan_data, *, generic=False, archive_script=None, required_hashes=(), downloader=None, required_archive_sha256=None):
+def _build_exact(plan_data, *, generic=False, archive_script=None, required_hashes=(), downloader=None, required_archive_sha256=None, allow_additions=False):
     """Internal exact transaction builder; callers must validate authorization."""
     image=plan_data["image_id"]
     approved=plan_data["plan_sha256"]
+    additions={n for n,u in plan_data["updates"].items() if u["before"] is None}
+    if additions:
+        from . import dependency_review
+        if (not allow_additions or len(additions)>dependency_review.MAX_ADDITIONS
+                or set(required_archive_sha256 or {})!=set(plan_data["updates"])):
+            raise ValueError("New dependencies require an explicitly authorized exact archive closure")
+        if any(n.split(":")[0]==k.split(":")[0] for n in additions for k in plan_data["inventory"]):
+            raise ValueError("Dependency addition overlaps existing inventory")
+    for n,u in plan_data["updates"].items():
+        if not apt.PKG.fullmatch(n) or not VERSION.fullmatch(u["after"]):
+            raise ValueError("Invalid transaction pin")
     base=apt.inspect(image)
     if base["Config"].get("User") not in ("","root","0","0:0",None):
         raise ValueError("Only root-default build images supported")
@@ -220,8 +231,10 @@ def _build_exact(plan_data, *, generic=False, archive_script=None, required_hash
         if any(base["Config"].get(k)!=candidate["Config"].get(k) for k in CONFIG_KEYS):
             raise ValueError("Runtime config changed")
         expected={p:v["version"] for p,v in plan_data["inventory"].items()}
-        expected.update({p:v["after"] for p,v in plan_data["updates"].items()})
         actual={p:v["version"] for p,v in apt.inventory(candidate_id).items()}
+        expected.update({p:v["after"] for p,v in plan_data["updates"].items() if p not in additions})
+        for name in additions:
+            expected[apt.resolve(name,actual)]=plan_data["updates"][name]["after"]
         if actual!=expected:
             raise ValueError("Actual installed versions differ from approved upgrade")
         installed_metadata=apt.container(candidate_id,
@@ -231,7 +244,7 @@ def _build_exact(plan_data, *, generic=False, archive_script=None, required_hash
         return {"schema":"appsec.native-apt-candidate/v1","status":"candidate_prepared",
                 "base_image_id":image,"candidate":output,"candidate_image_id":candidate_id,
                 "approved_plan_sha256":approved,"mirror":plan_data["mirror"],"updated_packages":plan_data["updates"],
-                "downloaded_archives_sha256":hashes,"package_provenance":archive_records,"rescan_required":True,
+                "downloaded_archives_sha256":hashes,"package_provenance":archive_records,"added_dependencies":sorted(additions),"rescan_required":True,
                 "functional_test_passed":False,"publication_authorized":False,"historical_layers_removed":False}
     except BaseException:
         # Remove only the unique failed candidate alias, never the source.

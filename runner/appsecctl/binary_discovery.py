@@ -116,6 +116,8 @@ for src in $(awk '!seen[$1]++ {print $1}' "$work/pins"); do
   set -- $(awk -v s="$src" '$1==s{print $2}' "$work/pins")
   if apt-get -s --no-remove --no-install-recommends install "$@" > "$work/sim" 2>&1; then
     echo '@@EXIT 0'
+  elif apt-get -s -t "$suite-backports" --no-remove --no-install-recommends install "$@" > "$work/sim" 2>&1; then
+    echo '@@EXIT 0'
   else
     echo '@@EXIT 1'
   fi

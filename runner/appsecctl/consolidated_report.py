@@ -230,6 +230,8 @@ def fleet_section(original, execution):
             binary_html+='<p>Accepted groups: '+e(trial.get("accepted_group_count"))+' · '+e(", ".join(trial.get("accepted_groups") or []) or "—")+' · Eligible groups not attempted: '+e(trial.get("unattempted_group_count"))+' · Eligible version options: '+e(trial.get("eligible_version_options"))+'</p>'
         for attempt in trial.get("attempts") or []:
             binary_html+='<p>Attempt: '+e(attempt.get("source"))+' · Version rank: '+e(attempt.get("version_rank"))+' · '+e(attempt.get("status"))+' · '+e(attempt.get("message"))+' · Blockers: '+e(", ".join(attempt.get("blockers") or []) or "—")+'</p>'
+            if attempt.get("added_dependencies"):
+                binary_html+='<p>Planned additional dependencies: '+e(", ".join(attempt["added_dependencies"]))+' · Candidate result: '+e(attempt.get("status"))+'</p>'
             if attempt.get("superseded_packages"):
                 binary_html+='<p>Previously upgraded packages advanced again: '+e(", ".join(attempt["superseded_packages"]))+'</p>'
             for row in attempt.get("target_observations") or []:
