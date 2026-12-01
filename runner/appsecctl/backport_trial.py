@@ -126,31 +126,90 @@ def attempt(plan,report,catalog,stable,authorized):
     if not ranked or plan["mirror"] not in authorized:
         return stable,{"status":"not_attempted","message":"No eligible signed source group or approved mirror"}
     attempts=[]
-    for chosen in ranked[:MAX_TRIALS]:
-        job_watch.checkpoint()
-        candidate,result=_attempt_one(plan,report,stable,chosen)
-        attempts.append(result)
-        if result["status"]=="selected_local_candidate":
-            return candidate,{**result,"attempts":attempts,"eligible_groups":len(ranked),"trial_limit":MAX_TRIALS}
-    return stable,{**attempts[-1],"attempts":attempts,"eligible_groups":len(ranked),
-                   "trial_limit":MAX_TRIALS,"message":"No attempted Backports group passed the local security gate"}
+    accepted_groups=[]
+    selected=stable
+    selected_result=None
+    current_plan={**plan,"updates":dict(plan["updates"])}
+    try:
+        for chosen in ranked[:MAX_TRIALS]:
+            job_watch.checkpoint()
+            candidate,result=_attempt_one(current_plan,report,selected,chosen)
+            attempts.append(result)
+            if result["status"]!="selected_local_candidate":
+                continue
+            previous=selected
+            selected=candidate
+            selected_result=result
+            accepted_groups.append(chosen["source"])
+            current_plan={**current_plan,"updates":dict(selected["updated_packages"])}
+            if previous is not None and previous is not stable:
+                cleanup(previous)
+        summary={"attempts":attempts,"eligible_groups":len(ranked),"trial_limit":MAX_TRIALS,
+                 "accepted_groups":accepted_groups,"accepted_group_count":len(accepted_groups),
+                 "unattempted_group_count":max(0,len(ranked)-len(attempts))}
+        if selected_result:
+            return selected,{**selected_result,**summary,
+                             "message":"Accepted groups accumulated; each step compared against the last accepted image"}
+        return stable,{**attempts[-1],**summary,
+                       "message":"No attempted Backports group passed the local security gate"}
+    except BaseException:
+        if selected is not stable:
+            cleanup(selected)
+        raise
+
+def cumulative_archive_pins(plan,stable,chosen):
+    """Retain the exact archives of all previously accepted package upgrades."""
+    if set(plan["updates"]) & set(chosen["updates"]):
+        raise ValueError("Backports candidate overlaps an accepted package")
+    pins=dict(chosen["archive_hashes"])
+    if set(pins)!=set(chosen["updates"]) or any(not re.fullmatch(r"[a-f0-9]{64}",h) for h in pins.values()):
+        raise ValueError("Incomplete new archive pins")
+    if stable is None:
+        if plan["updates"]:
+            raise ValueError("Accepted baseline missing for cumulative transaction")
+        return pins
+    if stable.get("base_image_id")!=plan["image_id"] or stable.get("updated_packages")!=plan["updates"]:
+        raise ValueError("Accepted baseline does not match cumulative plan")
+    records=stable.get("package_provenance") or {}
+    if set(records)!=set(plan["updates"]):
+        raise ValueError("Accepted baseline archive evidence incomplete")
+    for name,row in records.items():
+        digest=row.get("archive_sha256") or ""
+        if (row.get("installed_identity_verified") is not True
+                or row.get("binary_version")!=plan["updates"][name]["after"]
+                or not re.fullmatch(r"[a-f0-9]{64}",digest)):
+            raise ValueError("Accepted baseline archive identity mismatch")
+        pins[name]=digest
+    return pins
+
 
 def _attempt_one(plan,report,stable,chosen):
-    combined={**plan,"updates":{**plan["updates"],**chosen["updates"]}}
-    combined["plan_sha256"]=apt.plan_digest(combined)
     trial=None
     accepted=False
     try:
         job_watch.emit("backport_trial")
+        pins=cumulative_archive_pins(plan,stable,chosen)
+        combined={**plan,"updates":{**plan["updates"],**chosen["updates"]}}
+        combined["plan_sha256"]=apt.plan_digest(combined)
         release=vendor.RELEASES[str(report["Metadata"]["OS"]["Name"]).split(".")[0]]
         trial=native_apt._build_exact(combined,generic=True,archive_script=archive_script(release),
-                                      required_hashes=chosen["required_hashes"],required_archive_sha256=chosen["archive_hashes"])
+                                      required_hashes=sorted(pins.values()),required_archive_sha256=pins)
         baseline=stable["candidate_image_id"] if stable else plan["image_id"]
         from .optimization import offline_compare
         reports,hashes,scanner=offline_compare([baseline,trial["candidate_image_id"]],report["_appsec"]["scanner_image"])
         ind_a,_,_=independent_scan.scan(baseline,reports[0]["raw_report"])
         ind_b,_,_=independent_scan.scan(trial["candidate_image_id"],reports[1]["raw_report"])
         result=gate(reports,ind_a,ind_b)
+        # Compare each incremental step using the same snapshots. If an earlier
+        # accepted trial used different inputs, do not claim a cumulative win.
+        snapshot={"trivy_db_files_sha256":hashes,"trivy_image_id":scanner,
+                  "grype_db_files_sha256":ind_a.get("db_files_sha256"),
+                  "grype_image_id":ind_a.get("grype_image_id"),
+                  "syft_image_id":ind_a.get("syft_image_id")}
+        prior=(stable or {}).get("backport_comparison_snapshot")
+        if prior is not None and prior!=snapshot:
+            result["status"]="rejected"
+            result["blockers"].append("cumulative_scanner_snapshot_changed")
         result.update(source=chosen["source"],updates=chosen["updates"],
                       selection_basis=chosen["selection_basis"],original_advisory_ids=chosen["original_advisory_ids"],
                       original_no_fixed_version_ids=chosen["original_no_fixed_version_ids"],
@@ -160,6 +219,7 @@ def _attempt_one(plan,report,stable,chosen):
                       trial_plan_sha256=combined["plan_sha256"])
         job_watch.checkpoint()
         if result["status"]=="selected_local_candidate":
+            trial["backport_comparison_snapshot"]=snapshot
             accepted=True
             return trial,result
         return stable,result
