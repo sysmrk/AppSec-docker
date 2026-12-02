@@ -1,0 +1,77 @@
+import unittest
+from unittest.mock import patch
+from appsecctl import direct_db_review as r
+
+CVE = "CVE-2099-0001"
+HASH = "c" * 64
+
+def scan(ch, version, findings, source="curl"):
+    iid = "sha256:" + ch * 64
+    return {"ArtifactType": "container_image",
+            "Metadata": {"ImageID": iid, "OS": {"Family": "debian", "Name": "13.1"}},
+            "_appsec": {"verified": True, "image_id": iid, "scope": "os,library; all fix statuses"},
+            "Results": [{"Class": "os-pkgs", "Type": "debian", "Target": "test",
+                         "Packages": [{"Name": "libcurl", "Version": version, "SrcName": source,
+                                       "SrcVersion": version, "Arch": "amd64"}],
+                         "Vulnerabilities": [{"PkgName": "libcurl", "InstalledVersion": version,
+                                              "VulnerabilityID": vid} for vid in findings]}]}
+
+def lookup(base="", other=""):
+    return {"db_schema": 2, "db_sha256": HASH, "verdict": "evidence_only", "coverage": [],
+            "records": [{"bucket": "Debian 13", "source_package": "curl", "advisory_id": CVE,
+                         "raw_advisory": {"FixedVersion": base}},
+                        {"bucket": "Debian 14", "source_package": "curl", "advisory_id": CVE,
+                         "raw_advisory": {"FixedVersion": other}}]}
+
+class DirectDBReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.a = scan("a", "1.0", [CVE])
+        self.b = scan("b", "2.1~bpo13+1", [CVE])
+
+    def test_cross_release_is_not_fixed(self):
+        report = r.assess(self.a, self.b, lookup(other="2.0"), HASH)
+        self.assertEqual(report["rows"][0]["assessment"], "other_release_fix_lead_only")
+        self.assertIsNone(report["verified_fix_count"])
+        self.assertFalse(report["rows"][0]["verified_fixed"])
+        self.assertEqual(report["after_os_occurrences"], 1)
+
+    def test_same_release_disagreement(self):
+        report = r.assess(self.a, self.b, lookup(base="2.0"), HASH)
+        self.assertEqual(report["rows"][0]["assessment"], "scanner_disagrees_same_release_threshold")
+
+    def test_blank_and_missing_are_not_fixes(self):
+        self.assertEqual(r.assess(self.a, self.b, lookup(), HASH)["rows"][0]["assessment"],
+                         "same_release_fix_unknown")
+        missing = lookup()
+        missing["records"] = []
+        self.assertEqual(r.assess(self.a, self.b, missing, HASH)["rows"][0]["assessment"],
+                         "same_release_record_missing")
+
+    def test_disappeared_finding_not_verified_and_db_candidate_review(self):
+        final = scan("b", "2.1", [])
+        report = r.assess(self.a, final, lookup(), HASH)
+        self.assertEqual(report["rows"][0]["assessment"], "no_longer_reported_not_verified_fixed")
+        self.assertEqual(report["after_os_occurrences"], 0)
+        self.assertFalse(report["candidate_db_review_rows"][0]["scanner_reported_name_match"])
+
+    def test_new_and_duplicate_occurrences_preserved(self):
+        final = scan("b", "2.1", [CVE, CVE, "CVE-2099-0002"])
+        report = r.assess(self.a, final, lookup(), HASH)
+        self.assertEqual(report["after_os_occurrences"], 3)
+        self.assertEqual(sum(row["after_occurrences"] for row in report["rows"]), 3)
+        self.assertEqual(report["assessment_counts"]["new_scanner_finding"], 1)
+
+    def test_changed_source_and_hash(self):
+        self.assertEqual(r.assess(self.a, scan("b", "2.1", [CVE], "other"), lookup(), HASH)
+                         ["rows"][0]["assessment"], "identity_or_coverage_unknown")
+        with self.assertRaises(ValueError):
+            r.assess(self.a, self.b, lookup(), "d" * 64)
+
+    def test_native_mismatch_fails_closed(self):
+        with patch.object(r, "native_inventory", return_value={"libcurl": {("1.0", "curl", "1.0", "amd64")}}):
+            self.assertTrue(r.verify_inventory(self.a)["matches"])
+            with self.assertRaises(ValueError):
+                r.verify_inventory(self.b)
+
+if __name__ == "__main__":
+    unittest.main()
