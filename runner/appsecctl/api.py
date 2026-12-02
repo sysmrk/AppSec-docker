@@ -1314,6 +1314,7 @@ def ui_capabilities(user: dict[str, Any] = Depends(current_user)) -> dict[str, b
     """Reflect active deployment state rather than assuming patch is available."""
     return {"patch_enabled": os.environ.get("APPSEC_PATCH_ENABLED", "false").lower() in ("1", "true", "yes"),
             "fleet_local_only": os.getenv("APPSEC_V4_FLEET_TEST", "false").lower() == "true",
+            "native_v5": os.getenv("APPSEC_V5_NATIVE_TEST", "false").strip().lower() == "true",
             "second_approver": os.getenv("APPSEC_REQUIRE_SECOND_APPROVER", "false").lower() == "true"}
 
 
