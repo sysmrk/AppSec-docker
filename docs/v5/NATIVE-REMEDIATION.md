@@ -169,3 +169,47 @@ Regression coverage: tests/test_direct_db_vendor.py includes same-release
 thresholds, unauthenticated host snapshots, wrong archive/image identity,
 conflicting thresholds, duplicate occurrences and curl Backports leads.
 The tests have not been verified on WSL or a live scanner DB by the author.
+
+## Phase 5: first UI acceptance run
+
+V5 fixes the former guided approval gate: a verified Debian 12/13 scan may
+enter native repository discovery even if no advisory has FixedVersion.
+The existing package counts are not altered. Control Center now exposes
+native mode and direct-review metrics in the workflow itself.
+
+For a **local-only** first UI test, edit existing values in .env (do not
+append duplicate keys), retain credentials and authorized source settings:
+
+    APPSEC_V4_FLEET_TEST=true
+    APPSEC_V5_NATIVE_TEST=true
+    APPSEC_PACKAGE_REGION=iran
+    APPSEC_V4_BACKPORT_TRIAL=true
+    APPSEC_V4_BACKPORT_VERSION_ONLY=true
+    APPSEC_V4_INDEPENDENT_SCAN=false
+
+Keep the existing independent scanner enabled instead if configured and
+working. In explicit V5 mode with the independent scanner disabled, a
+Backports trial can use the existing frozen Trivy scans only. This is a
+local experiment, not equivalent to independent scanner coverage. If an
+independent scanner is enabled but fails, there is no fallback. Exact
+finding identities and severity must not regress, package inventory coverage
+must remain valid, and version-only retention requires explicit opt-in.
+External binary trials retain their independent scanner requirement.
+Package removal and registry publication remain blocked.
+
+Use the existing approved mirror configuration (domestic priority in Iran).
+The first run still needs reachable approved Go builder/module sources and
+a compatible native package build environment. See the Phase 3 settings.
+Run ./appsec start from the checkout after stopping prior jobs and backing up
+persistent data. In the Control Center select a trusted Debian-based nginx
+image and auto patch/local output. Compare the raw initial/final counts,
+installed package versions, direct DB evidence, and separate vendor-review
+counts; a missing candidate is not a successful remediation.
+
+CI now includes the real database contract test
+tests/integration_v5_real_db.py, a live nginx:stable inventory comparison,
+native Compose checks, Go build/unit tests, Python regressions and UI syntax.
+Its execution result must be checked before interpreting the branch as
+validated. This is not a certification of the user's WSL host, package
+mirrors, or the end-to-end UI patch route. CI uses public test images and
+feeds on the isolated hosted runner, not the user's domestic network.
