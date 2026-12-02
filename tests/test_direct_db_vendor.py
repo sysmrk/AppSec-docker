@@ -72,6 +72,13 @@ class VendorTests(unittest.TestCase):
         e["native_candidate"]["candidate_image_id"] = "sha256:" + "d"*64
         self.assertEqual(v.attach(r, o, e)["rows"][0]["vendor_verification"]["status"], "unverified")
 
+    def test_new_multiplicity_is_not_credited_as_remediation(self):
+        r, o, e = fixture()
+        r["after_os_occurrences"] = r["rows"][0]["after_occurrences"] = 2
+        result = v.attach(r, o, e)
+        self.assertEqual(result["vendor_verification"]["vendor_supported_still_reported_occurrences"], 1)
+        self.assertEqual(result["vendor_verification"]["raw_after_os_without_vendor_supported_occurrences"], 1)
+
     def test_scanner_disappearance_not_subtracted_twice(self):
         r, o, e = fixture()
         r["after_os_occurrences"] = r["rows"][0]["after_occurrences"] = 0
