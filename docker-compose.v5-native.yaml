@@ -1,0 +1,18 @@
+# V5 local-only native pilot. Use with the V4 fleet overlay and both flags.
+# The same host cache is mounted read-only here for byte-level comparison.
+services:
+  appsec-runner:
+    build:
+      target: native-v5
+      args:
+        INSTALL_COPA: "false"
+        V5_GO_BUILDER_IMAGE: ${APPSEC_V5_GO_BUILDER_IMAGE:-golang:1.24}
+        V5_GOPROXY: ${APPSEC_V5_GOPROXY:-https://proxy.golang.org,direct}
+    volumes:
+      - ${TRIVY_CACHE_PATH:-${PWD}/trivy-cache}:/v5-trivy-cache:ro
+  worker:
+    volumes:
+      - ${TRIVY_CACHE_PATH:-${PWD}/trivy-cache}:/v5-trivy-cache:ro
+  image-worker:
+    volumes:
+      - ${TRIVY_CACHE_PATH:-${PWD}/trivy-cache}:/v5-trivy-cache:ro
