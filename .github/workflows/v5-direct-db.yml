@@ -1,0 +1,32 @@
+name: V5 direct DB experiment
+
+on:
+  push:
+    branches:
+      - develop/v5-native-remediation
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  direct-db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+          cache: false
+      - name: Build and test isolated reader
+        working-directory: tools/trivy-db-query
+        run: |
+          go mod tidy
+          go test ./...
+          go vet ./...
+          go build -o /tmp/appsec-db-query .
+      - name: Test Debian evidence comparison
+        run: |
+          python3 -m py_compile runner/appsecctl/direct_db_review.py scripts/v4-benchmark.py
+          PYTHONPATH=runner python3 -m unittest discover -s tests -p test_direct_db_review.py -v
