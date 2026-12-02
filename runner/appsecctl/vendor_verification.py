@@ -141,11 +141,15 @@ def attach(review, original, execution):
                                     upstream=upstream)
         rows.append({**row, "vendor_verification": evidence})
     supported = [r for r in rows if r["vendor_verification"]["status"] == "vendor_supported_fix"]
-    supported_remaining = sum(r["after_occurrences"] for r in supported)
+    # Only initial occurrences may receive remediation credit. A higher
+    # final multiplicity remains in the raw residual count.
+    supported_remaining = sum(min(r["before_occurrences"], r["after_occurrences"]) for r in supported)
     leads = sum(r["after_occurrences"] for r in rows
                 if r["vendor_verification"]["status"] in ("upstream_fix_lead", "vendor_threshold_lead"))
     return {**review, "rows": rows, "vendor_verification": {
         "status": "observed", "assessment_counts": dict(Counter(r["vendor_verification"]["status"] for r in rows)),
+        "authenticated_tracker_snapshot": bool(trusted_tracker),
+        "candidate_archive_evidence_bound": bool(bound),
         "vendor_supported_original_occurrences": sum(r["before_occurrences"] for r in supported),
         "vendor_supported_still_reported_occurrences": supported_remaining,
         "remaining_upstream_or_vendor_lead_occurrences": leads,
