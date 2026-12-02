@@ -147,7 +147,14 @@ def build(plan_data,report,approved,authorized_mirrors,*,generic=False):
     fresh=plan(image,report,[plan_data["mirror"]],generic=generic) if generic else plan(image,report,[plan_data["mirror"]])
     if not fresh["updates"] or any(fresh[k]!=plan_data[k] for k in ("image_id","mirror","updates","inventory","report_sha256")):
         raise ValueError("Upgrade plan changed; request new approval")
-    return _build_exact(plan_data, generic=generic)
+    candidate = _build_exact(plan_data, generic=generic)
+    # This public entry point only uses DOWNLOAD: exact pins retrieved by
+    # authenticated APT from the configured Debian stable/updates/security
+    # suites. Never apply this marker to alternate downloaders or backports.
+    for record in candidate.get("package_provenance", {}).values():
+        record["repository_origin_status"] = "debian_stable_authenticated_apt"
+        record["repository_release"] = str(report["Metadata"]["OS"]["Name"]).split(".")[0]
+    return candidate
 
 
 def _build_exact(plan_data, *, generic=False, archive_script=None, required_hashes=(), downloader=None, required_archive_sha256=None, allow_additions=False):
