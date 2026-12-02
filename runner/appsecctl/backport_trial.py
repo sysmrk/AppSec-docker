@@ -27,12 +27,22 @@ def version_only_enabled():
     return os.getenv("APPSEC_V4_BACKPORT_VERSION_ONLY","false").lower()=="true"
 
 
+def v5_trivy_only():
+    # Explicit V5 local experiment only; never downgrade a configured
+    # independent scanner after it fails.
+    return (os.getenv("APPSEC_V5_NATIVE_TEST","false").strip().lower()=="true"
+            and os.getenv("APPSEC_V4_FLEET_TEST","false").strip().lower()=="true"
+            and not independent_scan.enabled())
+
+
+def trivy_occurrences(report):
+    return Counter(audit.target_key(t)+(v["PkgName"],v["VulnerabilityID"],
+                    str(v.get("Severity") or "UNKNOWN").upper())
+                   for t in report["Results"] for v in t.get("Vulnerabilities") or [])
+
+
 def unchanged_findings_with_severity(a,b,ind_a,ind_b):
     """No count-only equivalence; require exact scanner-specific identities and severities."""
-    def trivy(report):
-        return Counter(audit.target_key(t)+(v["PkgName"],v["VulnerabilityID"],
-                        str(v.get("Severity") or "UNKNOWN").upper())
-                       for t in report["Results"] for v in t.get("Vulnerabilities") or [])
     def grype(summary):
         rows=summary.get("severity_occurrences")
         if not isinstance(rows,list):
@@ -53,7 +63,7 @@ def unchanged_findings_with_severity(a,b,ind_a,ind_b):
             return None
         return index
     ga,gb=grype(ind_a),grype(ind_b)
-    return trivy(a)==trivy(b) and ga is not None and gb is not None and ga==gb
+    return trivy_occurrences(a)==trivy_occurrences(b) and ga is not None and gb is not None and ga==gb
 
 def _ranked_catalog(plan,catalog):
     if catalog.get("status")!="completed" or catalog.get("mirror")!=plan["mirror"]:
@@ -162,14 +172,16 @@ apt-get download "$@"
         script=script.replace('apt-get -s --no-remove','apt-get -s -t "$suite-backports" --no-remove')
     return script
 
-def gate(reports,ind_a,ind_b,*,additions=(),allow_version_only=False):
+def gate(reports,ind_a,ind_b,*,additions=(),allow_version_only=False,trivy_only=False):
     comparison=audit.analyze({"scans":reports},benchmark=True)
     a,b=[r["raw_report"] for r in reports]
     ca,cb=candidate_review.counts(a),candidate_review.counts(b)
     def inventory(report):
         return sorted((t["Class"],t.get("Type") or "",audit.scan_evidence.stable_target(t["Target"]),
                        tuple(sorted(p["Name"] for p in t.get("Packages") or []))) for t in report["Results"])
-    diff=independent_scan.compare(ind_a,ind_b)
+    if trivy_only and not v5_trivy_only():
+        raise ValueError("Trivy-only candidate gate is limited to the explicit V5 local pilot")
+    diff={"status":"not_configured"} if trivy_only else independent_scan.compare(ind_a,ind_b)
     blockers=[]
     if comparison["comparison"]!="benchmark_observed" or comparison.get("introduced")!=0:
         blockers.append("trivy_new_or_unverified_findings")
@@ -179,7 +191,12 @@ def gate(reports,ind_a,ind_b,*,additions=(),allow_version_only=False):
         blockers.append("finding_package_missing")
     if any(cb[s]>ca[s] for s in ca):
         blockers.append("trivy_severity_regression")
-    if diff.get("status")!="observed" or diff.get("introduced_count")!=0:
+    if trivy_only:
+        # Exact identities including severity, not just totals; a reduction
+        # elsewhere cannot compensate for a new finding or severity change.
+        if trivy_occurrences(b)-trivy_occurrences(a):
+            blockers.append("trivy_occurrence_or_severity_regression")
+    elif diff.get("status")!="observed" or diff.get("introduced_count")!=0:
         blockers.append("independent_new_or_unverified_findings")
     elif not dependency_trial.independent_inventory_matches(ind_a.get("package_types"),ind_b.get("package_types"),additions) or any((ind_b.get("severity") or {}).get(s,0)>(ind_a.get("severity") or {}).get(s,0)
              for s in set(ind_a.get("severity") or {})|set(ind_b.get("severity") or {})):
@@ -189,7 +206,8 @@ def gate(reports,ind_a,ind_b,*,additions=(),allow_version_only=False):
     version_only=False
     if tr<=0 and gr<=0:
         if (allow_version_only and not blockers and tr==gr==0
-                and unchanged_findings_with_severity(a,b,ind_a,ind_b)):
+                and (trivy_occurrences(a)==trivy_occurrences(b) if trivy_only
+                     else unchanged_findings_with_severity(a,b,ind_a,ind_b))):
             version_only=True
         else:
             blockers.append("no_incremental_reduction")
@@ -199,6 +217,7 @@ def gate(reports,ind_a,ind_b,*,additions=(),allow_version_only=False):
             "security_assessment":("rejected" if blockers else
                 "no_observed_security_improvement" if version_only else "observed_finding_reduction"),
             "verified_fix_count":None,
+            "comparison_scope":"trivy_only_local" if trivy_only else "trivy_and_independent",
             "trivy_before":ca,"trivy_after":cb,"trivy_net_reduction":tr,
             "independent_comparison":diff,"grype_net_reduction":gr,
             "publication_authorized":False,"functional_test_passed":False}
@@ -211,7 +230,7 @@ def cleanup(candidate):
 def attempt(plan,report,catalog,stable,authorized):
     if not enabled():
         return stable,{"status":"disabled"}
-    if not independent_scan.enabled():
+    if not independent_scan.enabled() and not v5_trivy_only():
         return stable,{"status":"blocked","message":"Independent scanning required"}
     limit=trial_limit()
     ranked=ranked_candidates(plan,catalog)
@@ -354,10 +373,14 @@ def _attempt_one(plan,report,stable,chosen):
         baseline=stable["candidate_image_id"] if stable else plan["image_id"]
         from .optimization import offline_compare
         reports,hashes,scanner=offline_compare([baseline,trial["candidate_image_id"]],report["_appsec"]["scanner_image"])
-        ind_a,_,_=independent_scan.scan(baseline,reports[0]["raw_report"])
-        ind_b,_,_=independent_scan.scan(trial["candidate_image_id"],reports[1]["raw_report"])
+        trivy_only=v5_trivy_only()
+        ind_a,ind_b={},{}
+        if not trivy_only:
+            ind_a,_,_=independent_scan.scan(baseline,reports[0]["raw_report"])
+            ind_b,_,_=independent_scan.scan(trial["candidate_image_id"],reports[1]["raw_report"])
         new_dependencies=sorted(n for n,u in incremental.items() if u["before"] is None)
-        result=gate(reports,ind_a,ind_b,additions=new_dependencies,allow_version_only=version_only_enabled())
+        result=gate(reports,ind_a,ind_b,additions=new_dependencies,
+                    allow_version_only=version_only_enabled(),trivy_only=trivy_only)
         result["added_dependencies"]=new_dependencies
         result["upstream_review_status"]=chosen.get("upstream_review_status","not_assessed")
         # A missing optional upstream feed does not establish a fix. Keep
