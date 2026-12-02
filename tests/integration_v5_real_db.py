@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Real Trivy DB/NGINX inventory contract; no package mutation or publication.
+
+Run on a disposable Linux Docker host with a preloaded scanner, image and
+quiesced cache. Uses the same scanner archive path as the V4 benchmark.
+"""
+import argparse
+from pathlib import Path
+import tempfile
+import shutil
+
+from appsecctl import benchmark, direct_db_review as review, scan_evidence
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--scanner", required=True)
+    p.add_argument("--image", required=True)
+    p.add_argument("--cache", type=Path, required=True)
+    p.add_argument("--reader", type=Path, required=True)
+    args = p.parse_args()
+    scanner = scan_evidence.local_image_id(args.scanner)
+    image = scan_evidence.local_image_id(args.image)
+    with tempfile.TemporaryDirectory(prefix="v5-real-db-") as directory:
+        root = Path(directory)
+        frozen, output = root / "frozen", root / "output"
+        frozen.mkdir()
+        output.mkdir()
+        hashes = benchmark.snapshot_manifest(args.cache)
+        for folder in ("db", "java-db"):
+            if (args.cache / folder).is_dir():
+                shutil.copytree(args.cache / folder, frozen / folder)
+        if benchmark.snapshot_manifest(frozen) != hashes or benchmark.snapshot_manifest(args.cache) != hashes:
+            raise RuntimeError("Cache changed during snapshot")
+        report = benchmark.scan_one(args.image, image, scanner, frozen, hashes, output, "original", 900)["raw_report"]
+        inventory = review.verify_inventory(report)
+        release, target = review.target(report)
+        packages = review.lookup_packages(report, report)
+        data = review.read_db(args.reader, frozen / "db/trivy.db", packages, hashes["db/trivy.db"])
+        same_release = [r for r in data["coverage"] if r["bucket"].lower() == "debian " + release]
+        if {r["source_package"] for r in same_release} != set(packages):
+            raise RuntimeError("Real DB did not expose coverage for the installed Debian release")
+        if not any(r["package_present"] for r in same_release) or not data["records"]:
+            raise RuntimeError("Real DB lookup returned no advisory evidence")
+        if benchmark.snapshot_manifest(frozen) != hashes:
+            raise RuntimeError("Reader changed the frozen database")
+        print("PASS real DB contract:", image, scanner, "Debian", release,
+              inventory["package_identities"], "package identities;", len(data["records"]), "raw advisory records")
+
+
+if __name__ == "__main__":
+    main()
