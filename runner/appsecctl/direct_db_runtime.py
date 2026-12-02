@@ -47,6 +47,22 @@ def capture():
             "metadata_sha256": file_hash(root / "metadata.json")}
 
 
+def capture_scan_cache(scanner, cache, cache_shell):
+    # Hash the very mount passed to Trivy, not just a similarly named host directory.
+    output = cache_shell(scanner, cache, 'sha256sum /cache/db/trivy.db /cache/db/metadata.json')
+    lines = output.splitlines()
+    expected = (("db_sha256", "/cache/db/trivy.db"), ("metadata_sha256", "/cache/db/metadata.json"))
+    if len(lines) != len(expected):
+        raise ValueError("Unexpected scanner cache checksum output")
+    result = {}
+    for line, (key, filename) in zip(lines, expected):
+        digest, actual = line.split()
+        if actual != filename or not review.DIGEST.fullmatch(digest):
+            raise ValueError("Invalid scanner cache checksum")
+        result[key] = digest
+    return result
+
+
 def scan_evidence(before, after, scanner_before, scanner_after):
     if before != after or scanner_before != scanner_after:
         raise ValueError("Trivy database or scanner changed during scan")
