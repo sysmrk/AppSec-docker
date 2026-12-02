@@ -50,6 +50,7 @@ def main(argv=None):
     p.add_argument("--db-cache",required=True,type=Path,help="Prepared cache; stop all DB writers while copying")
     p.add_argument("--output",required=True,type=Path,help="New private evidence directory")
     p.add_argument("--mirror",action="append",choices=sorted(apt.MIRRORS),help="Approved Debian mirror priority; required for native APT")
+    p.add_argument("--direct-db-query",type=Path,help="V5 experimental reader executable; compare frozen DB and native inventory")
     p.add_argument("--native-apt",action="store_true",help="Try same-release existing-package upgrades")
     p.add_argument("--remove",action="append",choices=apt.OPTIONAL,default=[],help=argparse.SUPPRESS)
     p.add_argument("--candidate",action="append",default=[],help="Preloaded external candidate (e.g. Copa or SlimToolkit); repeat")
@@ -96,6 +97,9 @@ def main(argv=None):
         t=time.monotonic()
         original=bench.scan_one(args.original,image,scanner,frozen,manifest,out,"original",args.timeout)
         raw=original["raw_report"]
+        if args.direct_db_query:
+            from appsecctl import direct_db_review
+            bench.write_json(out/"original-native-inventory-check.json",direct_db_review.verify_inventory(raw))
         baseline={**describe(image),"scan_seconds":round(time.monotonic()-t,3),
                   "smoke":v4_validation.smoke(image,args.http_path,args.http_port)}
         bench.write_json(out/"baseline.json",baseline)
@@ -145,6 +149,15 @@ def main(argv=None):
             ref,iid=record["candidate"],record["candidate_image_id"]
             t=time.monotonic()
             candidate=bench.scan_one(ref,iid,scanner,frozen,manifest,out,label,args.timeout)
+            if args.direct_db_query:
+                final_raw=candidate["raw_report"]
+                native_check=direct_db_review.verify_inventory(final_raw)
+                lookup,review=direct_db_review.review(raw,final_raw,args.direct_db_query,
+                    frozen/"db/trivy.db",manifest["db/trivy.db"])
+                review["native_inventory_check"]=native_check
+                review["original_native_inventory_checked"]=True
+                bench.write_json(out/(label+"-direct-db-raw.json"),lookup)
+                bench.write_json(out/(label+"-direct-db-review.json"),review)
             comparison=audit.analyze({"scans":[original,candidate]},benchmark=True)
             if comparison["comparison"]!="benchmark_observed":
                 raise RuntimeError("Benchmark comparison evidence unavailable")
