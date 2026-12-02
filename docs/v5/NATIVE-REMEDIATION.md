@@ -25,3 +25,50 @@ This is a proof of concept, not production-ready. No real Trivy DB or WSL integr
 6. Only after independent known-fix, unfixed, backport and regression controls pass, integrate the native path in the worker and UI. Keep Copa available for unsupported cases until separately validated.
 
 No production stack or host changes are made by this experiment. Debian is the first adapter; other ecosystems require their own layout and version semantics.
+
+## Phase 2: integrated frozen-DB native APT lab
+
+The V4 benchmark now accepts an optional V5 reader. On this branch, after building
+the reader as above, use:
+
+    python3 scripts/v4-benchmark.py \
+      --original docker.arvancloud.ir/nginx:latest \
+      --scanner docker.arvancloud.ir/aquasec/trivy:latest \
+      --db-cache ./trivy-cache \
+      --native-apt --mirror APPROVED_MIRROR_ID \
+      --direct-db-query ./tools/trivy-db-query/appsec-db-query \
+      --output ./benchmark-results/v5-nginx-01 \
+      --confirm-isolated-lab
+
+Replace APPROVED_MIRROR_ID with a configured identifier from --help. Use the
+existing native APT repository policy; V5 does not add or approve mirrors.
+The command uses the conservative V4 same-release upgrade, not the separate
+backports/external-source trials. It has no Copa invocation. No production
+database or registry write occurs. Both images must already be locally available,
+and the cache must be quiesced and fresh. An output directory must not exist.
+
+V5 compares the entire native dpkg source/binary/architecture inventory to
+Trivy for both image IDs; mismatches stop the lab. It queries both inventories
+against the exact SHA256 of the frozen database used for both full scans.
+Additional private evidence files:
+
+- original-native-inventory-check.json
+- candidate-N-direct-db-raw.json (all matching Debian bucket records)
+- candidate-N-direct-db-review.json (occurrence counts, before/after source
+  versions, thresholds, missing evidence, and candidate DB review rows)
+
+No cross-release threshold, missing CVE, blank FixedVersion, or version increase
+is counted as a verified fix. Review rows are not confirmed vulnerabilities or
+a replacement for raw scanner counts. The existing V4 gate remains unchanged;
+direct evidence currently cannot approve or suppress findings. Test fixtures
+are synthetic and real-image integration is still pending. Native source
+coverage and the exact database layout need validation against the actual scanner.
+
+Unit tests:
+
+    PYTHONPATH=runner python3 -m unittest discover -s tests -p test_direct_db_review.py
+
+The isolated lab still requires root-default trusted Debian 12/13 nginx on
+linux/amd64, no declared volumes, package preservation and HTTP smoke parity.
+Production UI/worker integration, authoritative vendor corroboration, approved
+backports in this lab, and other OS adapters are not implemented by this phase.
