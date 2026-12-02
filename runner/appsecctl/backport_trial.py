@@ -340,6 +340,17 @@ def _attempt_one(plan,report,stable,chosen):
                 row=trial["package_provenance"][name]
                 row["approved_index_digest_matched"]=old.get("approved_index_digest_matched",False)
                 row["repository_origin_status"]=old.get("repository_origin_status","not_independently_recorded")
+                if old.get("repository_release"):
+                    row["repository_release"]=old["repository_release"]
+        # Exact root and dependency pins are sourced from the authenticated
+        # same-release + backports index set. This does not identify a specific
+        # suite or prove that a newer-suite advisory applies to the binary.
+        for name,digest in chosen["archive_hashes"].items():
+            row=trial["package_provenance"].get(name)
+            if (row and row.get("approved_index_digest_matched") is True
+                    and row.get("archive_sha256")==digest):
+                row["repository_origin_status"]="debian_stable_backports_signed_index"
+                row["repository_release"]=str(report["Metadata"]["OS"]["Name"]).split(".")[0]
         baseline=stable["candidate_image_id"] if stable else plan["image_id"]
         from .optimization import offline_compare
         reports,hashes,scanner=offline_compare([baseline,trial["candidate_image_id"]],report["_appsec"]["scanner_image"])
