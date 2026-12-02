@@ -111,10 +111,19 @@ def assess(original, final, lookup, expected_hash):
                "after_occurrences": len(new), "before_reported_versions": sorted(set(old)),
                "after_reported_versions": sorted(set(new)), "before_identity": before,
                "after_identity": after, "thresholds": [], "verified_fixed": False}
+        row["scanner_state"] = ("newly_reported" if not old else "still_reported" if new else "no_longer_reported")
+        row["source_version_change"] = "unknown"
+        row["binary_version_change"] = "unknown"
         if (not before or not after or before[1] != after[1] or before[3] != after[3]
                 or (old and set(old) != {before[0]}) or (new and set(new) != {after[0]})):
             state = "identity_or_coverage_unknown"
         else:
+            def version_change(old_version, new_version):
+                if vendor.ge(new_version, old_version):
+                    return "unchanged" if vendor.ge(old_version, new_version) else "upgraded"
+                return "downgraded"
+            row["source_version_change"] = version_change(before[2], after[2])
+            row["binary_version_change"] = version_change(before[0], after[0])
             row["thresholds"] = thresholds(after[1], after[2], advisory)
             same = [t for t in row["thresholds"] if t["same_release"]]
             other = [t for t in row["thresholds"] if not t["same_release"]]
@@ -157,6 +166,12 @@ def assess(original, final, lookup, expected_hash):
             "before_os_occurrences": sum(map(len, af.values())),
             "after_os_occurrences": sum(map(len, bf.values())),
             "assessment_counts": dict(Counter(r["assessment"] for r in rows)),
+            "still_reported_after_binary_upgrade_occurrences": sum(
+                r["after_occurrences"] for r in rows if r["before_occurrences"] and
+                r["binary_version_change"] == "upgraded"),
+            "still_reported_after_source_upgrade_occurrences": sum(
+                r["after_occurrences"] for r in rows if r["before_occurrences"] and
+                r["source_version_change"] == "upgraded"),
             "coverage": lookup["coverage"], "rows": rows,
             "candidate_db_review_rows": candidate_db_rows,
             "verified_fix_count": None, "publication_authorized": False,
