@@ -356,7 +356,17 @@ def scan_image(image_ref: str, phase: str, pipeline_id: str | None = None) -> st
 
     try:
         expected_id = scan_evidence.local_image_id(image_ref)
+        from . import direct_db_runtime
+        direct_db_runtime.require_native()
         trivy_image, pull_options, database_options = trivy_runtime()
+        db_observation = None
+        scanner_for_scan = trivy_image
+        if direct_db_runtime.enabled() and phase in ("original", "patched"):
+            scanner_for_scan = scan_evidence.local_image_id(trivy_image)
+            try:
+                db_observation = direct_db_runtime.capture()
+            except (OSError, ValueError):
+                db_observation = None
         db_metadata=trivy_cache_metadata(trivy_image,trivy_cache_volume)
         db_age=trivy_db_age_hours(db_metadata)
         if db_age is None or db_age>trivy_max_age():
@@ -369,7 +379,7 @@ def scan_image(image_ref: str, phase: str, pipeline_id: str | None = None) -> st
         f"{reports_volume}:/reports",
         "-v",
         f"{trivy_cache_volume}:/root/.cache/trivy",
-        trivy_image,
+        scanner_for_scan,
         "image",
         "--image-src", "docker",
         "--scanners",
@@ -396,6 +406,16 @@ def scan_image(image_ref: str, phase: str, pipeline_id: str | None = None) -> st
                              "application_package_count": sum(len(t.get("Packages") or []) for t in report["Results"] if t.get("Class") == "lang-pkgs")}
         if trivy_cache_metadata(trivy_image,trivy_cache_volume)!=db_metadata:
             raise RuntimeError("TRIVY_DB: Database metadata changed during scan")
+        if direct_db_runtime.enabled() and phase in ("original", "patched"):
+            try:
+                if db_observation is None:
+                    raise ValueError("Initial DB byte identity unavailable")
+                report["_appsec"]["direct_db_snapshot"] = direct_db_runtime.scan_evidence(
+                    db_observation, direct_db_runtime.capture(), scanner_for_scan,
+                    scan_evidence.local_image_id(trivy_image))
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                report["_appsec"]["direct_db_snapshot"] = direct_db_runtime.unavailable(
+                    "Could not establish identical DB bytes and scanner image throughout scan")
         scanner_version, scanner_info = tool_updates.scanner_version(trivy_image, cache=True)
         report["_appsec"].update({"trivy_version": scanner_version, "trivy_info": scanner_info,
                                   "trivy_db":{"fresh":db_fresh,"age_hours":round(db_age,2),"updated_at":db_metadata["UpdatedAt"],"next_update":db_metadata["NextUpdate"]},
@@ -504,7 +524,8 @@ def source_repository(image_ref: str) -> str:
 
 
 def patch_from_scan(scan_id: str, *, automatic=False) -> tuple[str, str]:
-    from . import fleet_remediation
+    from . import fleet_remediation, direct_db_runtime
+    direct_db_runtime.require_native()
     if fleet_remediation.enabled():
         return fleet_remediation.patch(scan_id)
     return legacy_patch_from_scan(scan_id, automatic=automatic)
@@ -697,6 +718,18 @@ def create_diff(pipeline_id: str, original_scan_id: str, patched_scan_id: str) -
                     raise
                 assessment={"status":"unavailable","message":"Advisory reconciliation incomplete; raw scanner evidence retained","publication_authorized":False}
             conn.execute("UPDATE scan_runs SET raw_report=jsonb_set(raw_report,'{_appsec,evidence_reconciliation}',%s,true) WHERE id=%s",(Jsonb(assessment),patched_scan_id))
+        from . import direct_db_runtime
+        if direct_db_runtime.enabled():
+            from psycopg.types.json import Jsonb
+            try:
+                assessment = direct_db_runtime.compare(original_record, patched_record)
+            except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                from .workflow_control import StopRequested
+                if isinstance(exc, StopRequested):
+                    raise
+                assessment = direct_db_runtime.unavailable("Direct DB review incomplete: " + safe_message(exc, "scan"))
+            conn.execute("UPDATE scan_runs SET raw_report=jsonb_set(raw_report,'{_appsec,direct_db_review}',%s,true) WHERE id=%s",
+                         (Jsonb(assessment), patched_scan_id))
         from .finding_comparison import compare_findings, stored_finding
         groups = {"Fixed": [], "Remaining": [], "Introduced": []}
         for old, new, state in compare_findings(original_record, patched_record, True, include_low=True):
