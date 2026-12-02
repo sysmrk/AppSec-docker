@@ -8,12 +8,11 @@ The standalone Go module in tools/trivy-db-query opens a frozen schema-2 Trivy D
 
 From the module directory, with Go 1.22+ and approved access to the Go module mirror (dependency download is a setup step only):
 
-    go mod tidy
-    go test ./...
-    go build -o appsec-db-query .
+    go test -mod=readonly ./...
+    go build -mod=readonly -o appsec-db-query .
     ./appsec-db-query --db /absolute/frozen/db/trivy.db --packages curl,openssl > lookup.json
 
-This is a proof of concept, not production-ready. No real Trivy DB or WSL integration test has been performed. The synthetic fixture exercises cross-release retention and missing-package coverage. Module checksums must be generated and reviewed before shipping. The reader does not authenticate metadata, verify database freshness, compare versions, or emit security verdicts. Raw schema coverage may change with Trivy DB versions.
+This is a proof of concept, not production-ready. No real Trivy DB or WSL integration test has been performed. The synthetic fixture exercises cross-release retention and missing-package coverage. Module checksums are pinned from upstream bbolt v1.3.11 and Trivy v0.58.2 go.sum; successful reproducible build still requires verification. The reader does not authenticate metadata, verify database freshness, compare versions, or emit security verdicts. Raw schema coverage may change with Trivy DB versions.
 
 ## Next acceptance gates
 
@@ -72,3 +71,55 @@ The isolated lab still requires root-default trusted Debian 12/13 nginx on
 linux/amd64, no declared volumes, package preservation and HTTP smoke parity.
 Production UI/worker integration, authoritative vendor corroboration, approved
 backports in this lab, and other OS adapters are not implemented by this phase.
+
+## Phase 3: opt-in local UI/worker pilot
+
+The branch now wires the direct comparison into the existing authorized V4
+native workflow and consolidated HTML report. It is not a production release.
+The old default runtime and route are preserved when V5 is disabled.
+
+Before a future WSL acceptance run, use a dedicated trusted lab Docker host,
+finish/stop current jobs, stop the old stack (preserve volumes), and back up
+configuration/database. Enable both settings in the existing .env:
+
+    APPSEC_V4_FLEET_TEST=true
+    APPSEC_V5_NATIVE_TEST=true
+
+Optional Go build inputs, using an approved registry/proxy reachable from the
+host (no TLS or module checksum verification bypass):
+
+    APPSEC_V5_GO_BUILDER_IMAGE=golang:1.24
+    APPSEC_V5_GOPROXY=https://proxy.golang.org,direct
+
+The existing appsec start command selects docker-compose.v5-native.yaml and
+builds the native-v5 target without Copa. No separate Go installation is
+required on the host. A missing builder image, dependency download failure,
+or nonmatching cache mount is a blocker; use approved local mirrors and do
+not disable verification. V5 requires the existing V4 fleet flag; it must
+not silently fall back to Copa. Approved package mirrors, Backports trial
+flags, and optional Grype checks follow the existing V4 policy. This phase
+does not add new Iranian mirror endpoints or change trust policy.
+
+Use the existing Control Center workflow (local candidate only, registry
+output disabled). On a completed Debian 12/13 candidate, the consolidated
+report includes "V5 direct vulnerability database review". It records
+before/after occurrence counts, actual version changes, persistent findings,
+per-release thresholds and additional DB-only review leads. Compare initial
+and final raw Trivy results separately from DB-only leads. No finding is
+suppressed. No candidate is automatically published.
+
+Each scan pins the scanner image ID and records SHA256 of the actual
+vulnerability DB and metadata immediately before/after scanning. Direct
+review requires identical observations across both scans and a matching
+private DB copy. If cache refresh occurs during the workflow, review becomes
+unavailable (raw scan evidence stays available); no claim of a fixed snapshot
+across a long-running workflow is made. The isolated benchmark remains the
+strict frozen-copy control. Java DB content is not checked by the V5 Debian
+review. Native inventory mismatches and unsupported OS targets also leave
+review unavailable. Raw full scanner results continue to cover other targets.
+
+Still pending: successful CI and WSL build/run, end-to-end UI test,
+independently corroborated advisory fix verdicts (especially blank
+FixedVersion and Backports), and any additional distro-specific DB adapter.
+The reader cannot recover information absent from Trivy DB. Neither a
+higher version nor another release's threshold establishes a verified fix.
