@@ -67,6 +67,20 @@ class DirectDBReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.assess(self.a, self.b, lookup(), "d" * 64)
 
+    def test_native_eligibility_does_not_require_fixed_version(self):
+        from appsecctl import scan_evidence
+        row = {"status": "success", "raw_report": self.a}
+        with patch.dict("os.environ", {"APPSEC_V5_NATIVE_TEST": "false", "APPSEC_V4_FLEET_TEST": "true"}):
+            self.assertFalse(scan_evidence.patch_eligibility(row)["eligible"])
+        with patch.dict("os.environ", {"APPSEC_V5_NATIVE_TEST": "true", "APPSEC_V4_FLEET_TEST": "true"}):
+            result = scan_evidence.patch_eligibility(row)
+            self.assertTrue(result["eligible"])
+            self.assertEqual(result["code"], "NATIVE_REPOSITORY_CHECK_AVAILABLE")
+            self.assertEqual(result["os_fixable"], 0)
+            self.assertEqual(result["os_no_known_fix"], 1)
+            self.a["_appsec"]["verified"] = False
+            self.assertFalse(scan_evidence.patch_eligibility(row)["eligible"])
+
     def test_native_mismatch_fails_closed(self):
         with patch.object(r, "native_inventory", return_value={"libcurl": {("1.0", "curl", "1.0", "amd64")}}):
             self.assertTrue(r.verify_inventory(self.a)["matches"])
