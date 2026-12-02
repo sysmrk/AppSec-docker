@@ -12,7 +12,7 @@ permissions:
 jobs:
   direct-db:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -29,3 +29,22 @@ jobs:
         run: |
           python3 -m py_compile runner/appsecctl/direct_db_review.py runner/appsecctl/direct_db_runtime.py runner/appsecctl/cli.py runner/appsecctl/consolidated_report.py scripts/v4-benchmark.py appsec
           PYTHONPATH=runner python3 -m unittest discover -s tests -p 'test_direct_db*.py' -v
+      - name: Validate V5 native Compose target and cache mounts
+        run: |
+          APPSEC_V4_FLEET_TEST=true APPSEC_V5_NATIVE_TEST=true docker compose -f docker-compose.yaml -f docker-compose.fleet.yaml -f docker-compose.v5-native.yaml --profile '*' config --format json > /tmp/v5-compose.json
+          python3 - <<'PY'
+          import json
+          s = json.load(open('/tmp/v5-compose.json'))['services']
+          assert s['appsec-runner']['build']['target'] == 'native-v5'
+          assert str(s['appsec-runner']['build']['args']['INSTALL_COPA']).lower() == 'false'
+          for name in ('appsec-runner', 'worker', 'image-worker'):
+              assert any(v.get('target') == '/v5-trivy-cache' and v.get('read_only') for v in s[name]['volumes'])
+          assert all(s[name]['environment']['APPSEC_V5_NATIVE_TEST'] == 'true' for name in ('api','worker','image-worker'))
+          PY
+      - name: Test real Trivy DB lookup and native inventory
+        run: |
+          docker pull aquasec/trivy:latest
+          docker pull nginx:stable-bookworm
+          mkdir -p "$RUNNER_TEMP/v5-db"
+          docker run --rm -v "$RUNNER_TEMP/v5-db:/root/.cache/trivy" aquasec/trivy:latest image --download-db-only
+          PYTHONPATH=runner python3 tests/integration_v5_real_db.py --scanner aquasec/trivy:latest --image nginx:stable-bookworm --cache "$RUNNER_TEMP/v5-db" --reader /tmp/appsec-db-query
