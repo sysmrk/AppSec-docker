@@ -318,18 +318,30 @@ def direct_db_section(original, patched, verified_pair):
         return html + '<p>' + e(record.get("message")) + '</p></section>'
     html += '<p>Database SHA256: ' + e(record.get("db_sha256")) + '<br>Scanner image ID: ' + e(record.get("scanner_image_id")) + '</p>'
     html += '<p>Initial Debian OS occurrences: ' + e(record.get("before_os_occurrences")) + ' · Final Debian OS occurrences: ' + e(record.get("after_os_occurrences")) + ' · Independently verified fixes: ' + e(record.get("verified_fix_count")) + ' (not established)</p>'
+    vendor_review = record.get("vendor_verification") or {}
+    if vendor_review.get("status") == "observed":
+        html += '<h3>Independent vendor advisory evidence</h3><p>Vendor-supported initial occurrences: ' + e(vendor_review.get("vendor_supported_original_occurrences")) + ' · Still reported but vendor-supported: ' + e(vendor_review.get("vendor_supported_still_reported_occurrences")) + ' · Remaining upstream/vendor leads: ' + e(vendor_review.get("remaining_upstream_or_vendor_lead_occurrences")) + '</p>'
+        html += '<p>Raw final Debian OS count: ' + e(vendor_review.get("raw_after_os_occurrences")) + ' · Raw final count excluding vendor-supported occurrences (advisory review only): ' + e(vendor_review.get("raw_after_os_without_vendor_supported_occurrences")) + '</p><p class="muted">' + e(vendor_review.get("note")) + '</p>'
+    elif vendor_review:
+        html += '<p>Independent vendor review unavailable: ' + e(vendor_review.get("message")) + '</p>'
     html += '<p>Still reported after binary upgrade: ' + e(record.get("still_reported_after_binary_upgrade_occurrences")) + ' · Still reported after source upgrade: ' + e(record.get("still_reported_after_source_upgrade_occurrences")) + ' (not verified fixed)</p>'
     html += '<p>Native inventory check: initial ' + e((record.get("original_native_inventory_check") or {}).get("package_identities")) + ' identities; final ' + e((record.get("candidate_native_inventory_check") or {}).get("package_identities")) + ' identities.</p>'
     html += '<table><thead><tr><th>Assessment</th><th>Package/advisory groups</th></tr></thead><tbody>'
     for status, count in sorted((record.get("assessment_counts") or {}).items()):
         html += '<tr><td>' + e(status) + '</td><td>' + e(count) + '</td></tr>'
-    html += '</tbody></table><details><summary>Before/after package and advisory evidence</summary><div class="table-scroll"><table><thead><tr><th>Package</th><th>Advisory</th><th>Installed before</th><th>Installed after</th><th>Source version after</th><th>Binary change</th><th>Occurrences before / after</th><th>DB thresholds by release</th><th>Assessment</th></tr></thead><tbody>'
+    html += '</tbody></table><details><summary>Before/after package and advisory evidence</summary><div class="table-scroll"><table><thead><tr><th>Package</th><th>Advisory</th><th>Installed before</th><th>Installed after</th><th>Source version after</th><th>Binary change</th><th>Occurrences before / after</th><th>DB thresholds by release</th><th>Assessment</th><th>Vendor evidence</th></tr></thead><tbody>'
     for row in record.get("rows") or []:
         before = row.get("before_identity") or [None, None, None, None]
         after = row.get("after_identity") or [None, None, None, None]
         thresholds = ", ".join(str(t["release"]) + ": " + str(t["fixed_source_version"] or "unknown") + (" (met)" if t["threshold_met"] is True else " (not met)" if t["threshold_met"] is False else " (unknown)") for t in row.get("thresholds") or [])
+        ve = row.get("vendor_verification") or {}
+        uv = ve.get("upstream") or {}
+        detail = " · ".join(str(x) for x in (ve.get("status"), ve.get("reason"),
+            ve.get("fixed_source_version"), ve.get("vendor_url"), ve.get("archive_sha256"),
+            ve.get("vendor_snapshot_sha256"), uv.get("feed_sha256"),
+            (uv.get("advisory") or {}).get("url")) if x)
         values = (row["package"], row["advisory_id"], before[0], after[0], after[2], row.get("binary_version_change"),
-                  str(row["before_occurrences"]) + " / " + str(row["after_occurrences"]), thresholds, row["assessment"])
+                  str(row["before_occurrences"]) + " / " + str(row["after_occurrences"]), thresholds, row["assessment"], detail or "—")
         html += '<tr>' + "".join('<td>' + e(v) + '</td>' for v in values) + '</tr>'
     html += '</tbody></table></div></details>'
     review_only = [r for r in record.get("candidate_db_review_rows") or [] if not r.get("scanner_reported_name_match")]
