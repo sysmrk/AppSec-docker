@@ -251,6 +251,7 @@
   async function loadCapabilities() {
     const features = await request("/api/ui/capabilities");
     state.patchEnabled = Boolean(features.patch_enabled);
+    state.nativeV5 = Boolean(features.native_v5);
     const push=$("auto-push");
     push.disabled=Boolean(features.fleet_local_only || features.second_approver);
     if(push.disabled) {
@@ -258,7 +259,7 @@
       $("auto-destination").disabled=true;
     }
     $("patch-output-hint").textContent=features.fleet_local_only
-      ? "Fleet mode keeps signed package candidates on the local Docker host."
+      ? (state.nativeV5 ? "V5 Native: package upgrade and direct Trivy DB review; local output only." : "Fleet mode keeps signed package candidates on the local Docker host.")
       : features.second_approver ? "Automatic push is unavailable while two-person approval is required."
       : "Leave push unchecked to retain the verified patch locally.";
     if(state.user?.role === "admin") loadToolUpdates().catch(() => {});
@@ -1028,10 +1029,11 @@
       const terminal=["published","completed","completed_without_publish","failed","patch_failed","publish_failed","stopped","canceled"].includes(w.state);
       const noCopa=(!w.patch_job_id&&(terminal||w.optimization_active)) ||
         w.no_candidate;
-      const reason=w.no_candidate?"No eligible package update produced a candidate.":w.execution_mode==="scan_only"?"Scan-only route selected.":data.patch_eligibility?.code==="NO_FIXABLE_OS"?"No OS findings have a reported FixedVersion; targeted Copa was skipped.":"No separate Copa job was executed.";
+      const nativeRoute=state.nativeV5||Boolean(intel||fleet);
+      const reason=w.no_candidate?"No eligible package update produced a candidate.":w.execution_mode==="scan_only"?"Scan-only route selected.":nativeRoute?"No separate native patch job was executed.":data.patch_eligibility?.code==="NO_FIXABLE_OS"?"No OS findings have a reported FixedVersion; targeted Copa was skipped.":"No separate Copa job was executed.";
       const patchStrategy=pipeline?.patches?.[0]?.strategy;
-      stepItem(ol,(intel||fleet)?"4. V4 signed package remediation":"4. Copa "+(patchStrategy?patchStrategy+" ":"")+"patch",fleet?.status==="no_updates"?"No eligible binary updates in approved repositories.":noCopa?reason:(intel||fleet)?"Check all installed packages; retain local candidate only.":patchStrategy==="comprehensive"?"Comprehensive OS updates; no FixedVersion requirement.":"Build a local OS patch using Copa / BuildKit.",noCopa?"skipped":w.patch_job_status==="success"?"done":w.patch_job_status==="failed"?"failed":w.decision==="approve_patch"?"running":"waiting");
-      stepItem(ol,"5. Patched image rescan",noCopa?"No patched image to rescan.": "Trivy scans the actual local patch output.",noCopa?"skipped":patched?.status==="success"&&diffs.length?"done":w.patch_job_status==="failed"?"failed":w.decision==="approve_patch"?"running":"waiting");
+      stepItem(ol,nativeRoute?(state.nativeV5?"4. V5 native package remediation":"4. V4 signed package remediation"):"4. Copa "+(patchStrategy?patchStrategy+" ":"")+"patch",fleet?.status==="no_updates"?"No eligible binary updates in approved repositories.":noCopa?reason:nativeRoute?"Check approved package versions, independent of FixedVersion; retain local candidate only.":patchStrategy==="comprehensive"?"Comprehensive OS updates; no FixedVersion requirement.":"Build a local OS patch using Copa / BuildKit.",noCopa?"skipped":w.patch_job_status==="success"?"done":w.patch_job_status==="failed"?"failed":w.decision==="approve_patch"?"running":"waiting");
+      stepItem(ol,"5. Patched image rescan",noCopa?"No patched image to rescan.": state.nativeV5?"Trivy scans the actual local image; direct DB and vendor review appear in the report.":"Trivy scans the actual local patch output.",noCopa?"skipped":patched?.status==="success"&&diffs.length?"done":w.patch_job_status==="failed"?"failed":w.decision==="approve_patch"?"running":"waiting");
       if(w.execution_mode==="auto_optimize")stepItem(ol,"6. Optimize and rescan candidate","Compare the original and final candidate with the same frozen vulnerability DB.",pipeline?.optimization?.state==="completed"?"done":w.optimization_active?"running":pipeline?.optimization?.state==="failed"?"failed":terminal?"skipped":"waiting");
       stepItem(ol,w.execution_mode==="auto_optimize"?"7. Registry publication":"6. Registry publication",w.unattended&&!w.auto_destination?"Local output selected before Start; registry push not requested.":"Publish only with applicable authorization and verified evidence.",w.state==="published"?"done":w.state==="publishing"?"running":w.unattended&&!w.auto_destination||noCopa?"skipped":w.state==="publish_failed"?"failed":w.publish_decision==="skip_publish"?"skipped":"waiting");
       stepItem(ol,w.execution_mode==="auto_optimize"?"8. Final report":"7. Final report","Display original and actual final candidate findings; no invented patch result.",["published","completed","completed_without_publish"].includes(w.state)?"done":terminal?"failed":"waiting");
