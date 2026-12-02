@@ -74,11 +74,13 @@ def assess(original, final, lookup, expected_hash):
         raise ValueError("DB evidence does not match frozen scan snapshot")
     ai, bi = vendor.package_index(a), vendor.package_index(b)
     records = defaultdict(list)
+    source_advisories = defaultdict(set)
     for record in lookup["records"]:
         m = BUCKET.fullmatch(record["bucket"])
         if not m or not isinstance(record["raw_advisory"], dict):
             raise ValueError("Unexpected advisory record")
         records[(record["source_package"], record["advisory_id"])].append((m[1], record["raw_advisory"]))
+        source_advisories[record["source_package"]].add(record["advisory_id"])
 
     def thresholds(source, version, advisory):
         result = []
@@ -136,12 +138,10 @@ def assess(original, final, lookup, expected_hash):
     # Independently enumerate candidate source-package advisory matches, even
     # when the scanner did not report them. A threshold is not a verdict.
     candidate_db_rows = []
-    for entries in sorted(bi.items()):
-        name, identities = entries
+    reported_names = {(name.split(":")[0], vid) for name, vid in bf}
+    for name, identities in sorted(bi.items()):
         for binary, source, sv, arch in sorted(identities):
-            for (record_source, advisory), _ in records.items():
-                if record_source != source:
-                    continue
+            for advisory in sorted(source_advisories[source]):
                 evidence = thresholds(source, sv, advisory)
                 same = [x for x in evidence if x["same_release"]]
                 if not same or all(x["threshold_met"] is True for x in same):
@@ -149,8 +149,7 @@ def assess(original, final, lookup, expected_hash):
                 candidate_db_rows.append({"package": name, "architecture": arch, "binary_version": binary,
                                           "source_package": source, "source_version": sv,
                                           "advisory_id": advisory, "thresholds": evidence,
-                                          "scanner_reported_name_match": any(
-                                              k[0].split(":")[0] == name and k[1] == advisory for k in bf),
+                                          "scanner_reported_name_match": (name, advisory) in reported_names,
                                           "assessment": "review_only"})
     return {"schema": "appsec.direct-db-review/v1", "db_sha256": expected_hash,
             "original_image_id": original["Metadata"]["ImageID"],
@@ -170,3 +169,28 @@ def assess(original, final, lookup, expected_hash):
 def review(original, final, executable, db_path, expected_hash):
     lookup = read_db(executable, db_path, lookup_packages(original, final), expected_hash)
     return lookup, assess(original, final, lookup, expected_hash)
+
+def native_inventory(image):
+    from . import apt_optimization as apt, apt_provenance
+    output = apt.container(image, 'export LC_ALL=C; dpkg-query -W -f="$1"', [apt_provenance.INSTALLED_FORMAT])
+    rows = defaultdict(set)
+    for line in output.splitlines():
+        name, binary, arch, source, sv, state = line.split("\t")
+        if state != "installed":
+            continue
+        if not (vendor.NAME.fullmatch(name) and vendor.NAME.fullmatch(source)
+                and vendor.VERSION.fullmatch(binary) and vendor.VERSION.fullmatch(sv) and arch):
+            raise ValueError("Invalid native Debian package identity")
+        rows[name.split(":")[0]].add((binary, source, sv, arch))
+    if not rows:
+        raise ValueError("Empty native dpkg inventory")
+    return rows
+
+
+def verify_inventory(report):
+    _, t = target(report)
+    native = native_inventory(report["Metadata"]["ImageID"])
+    scanner = vendor.package_index(t)
+    if native != scanner:
+        raise ValueError("Native dpkg source/binary identity differs from Trivy inventory")
+    return {"package_identities": sum(len(v) for v in native.values()), "matches": True}
