@@ -424,6 +424,8 @@ def curl_range_review(result,findings,image):
         result["curl_upstream_review"]={"status":"completed","snapshot_sha256":hashlib.sha256(data).hexdigest(),
             "original_upstream":a[1],"candidate_upstream":b[1],
             "finding_breakdown":review["finding_breakdown"],"full_feed_review":review["full_feed_review"],
+            "feed_origin":"operator_host_snapshot","feed_url":"https://curl.se/docs/vuln.json",
+            "advisory_evidence":review["findings"],
             "new_exposure_ids":[v["id"] for v in review["new_upstream_exposure_leads"]]}
         if review["new_upstream_exposure_leads"]:
             for c in rows:
