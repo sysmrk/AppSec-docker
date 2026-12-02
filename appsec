@@ -60,8 +60,12 @@ def compose_command(*args: str) -> list[str]:
             raise RuntimeError("Optimization requires a trusted host Docker Buildx plugin. Set APPSEC_BUILDX_PLUGIN or disable optimization.")
         os.environ["APPSEC_BUILDX_PLUGIN"]=str(plugin)
         files.extend(["-f",str(ROOT/"docker-compose.optimization.yaml")])
+    if native_v5_enabled() and not fleet_test_enabled():
+        raise RuntimeError("V5 native test requires APPSEC_V4_FLEET_TEST=true; no Copa fallback")
     if fleet_test_enabled():
         files.extend(["-f",str(ROOT/"docker-compose.fleet.yaml")])
+        if native_v5_enabled():
+            files.extend(["-f",str(ROOT/"docker-compose.v5-native.yaml")])
         if independent_scan_enabled():
             work=ROOT/"independent-scan-work"
             cache=ROOT/"grype-cache"
@@ -77,6 +81,11 @@ def compose_command(*args: str) -> list[str]:
 
 def fleet_test_enabled():
     value=os.environ.get("APPSEC_V4_FLEET_TEST",read_env().get("APPSEC_V4_FLEET_TEST","false"))
+    return value.strip().strip('"').strip("'").lower()=="true"
+
+
+def native_v5_enabled():
+    value=os.environ.get("APPSEC_V5_NATIVE_TEST",read_env().get("APPSEC_V5_NATIVE_TEST","false"))
     return value.strip().strip('"').strip("'").lower()=="true"
 
 
@@ -246,6 +255,10 @@ def verify_patch_runtime() -> None:
             raise RuntimeError("Full mode required: patching disabled in " + service + "; check Compose overrides")
     compose("--profile", "patch", "exec", "-T", "buildkit",
             "buildctl", "--addr", "unix:///run/buildkit/buildkitd.sock", "debug", "workers")
+    if native_v5_enabled():
+        compose("--profile","platform","exec","-T","worker","/usr/local/bin/appsec-db-query","--help")
+        compose("--profile","platform","exec","-T","worker","sh","-ec",
+                "if command -v copa >/dev/null 2>&1; then exit 1; fi")
     print("Full patch runtime verified.", flush=True)
 
 
