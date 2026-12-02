@@ -1,0 +1,172 @@
+"""V5 experimental direct Debian advisory comparison on a frozen DB.
+
+This module produces evidence, never modifies raw scans or authorizes a fix.
+Other-release thresholds are leads only. All scanner occurrences are retained.
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import re
+import subprocess
+
+from . import fix_discovery as vendor, scan_evidence
+
+BUCKET = re.compile(r"debian ([0-9]+)", re.I)
+DIGEST = re.compile(r"[a-f0-9]{64}")
+
+
+def target(report):
+    os = report.get("Metadata", {}).get("OS") or {}
+    release = str(os.get("Name", "")).split(".")[0]
+    matches = [t for t in report["Results"] if t.get("Class") == "os-pkgs" and t.get("Type") == "debian"]
+    if os.get("Family") != "debian" or release not in ("12", "13") or len(matches) != 1:
+        raise ValueError("V5 direct lookup supports one Debian 12/13 OS target")
+    return release, matches[0]
+
+
+def identity(index, name, version=None):
+    if not isinstance(name, str) or not vendor.NAME.fullmatch(name):
+        return None
+    bare, _, arch = name.partition(":")
+    rows = {p for p in index.get(bare, set()) if
+            (version is None or p[0] == version) and (not arch or p[3] == arch)}
+    return next(iter(rows)) if len(rows) == 1 else None
+
+
+def lookup_packages(original, final):
+    # Include every identified source package in both inventories, not only
+    # packages with a populated scanner FixedVersion.
+    packages = set()
+    for report in (original, final):
+        _, t = target(report)
+        for entries in vendor.package_index(t).values():
+            packages.update(p[1] for p in entries)
+    if not packages:
+        raise ValueError("No exact source package identities available")
+    return sorted(packages)
+
+
+def read_db(executable, db_path, packages, expected_hash):
+    executable = str(Path(executable).resolve(strict=True))
+    db_path = str(Path(db_path).resolve(strict=True))
+    if not isinstance(expected_hash, str) or not DIGEST.fullmatch(expected_hash):
+        raise ValueError("Frozen snapshot hash is required")
+    result = subprocess.run([executable, "--db", db_path, "--packages", ",".join(packages)],
+                            check=True, capture_output=True, timeout=180)
+    data = json.loads(result.stdout)
+    if data.get("db_schema") != 2 or data.get("db_sha256") != expected_hash or data.get("verdict") != "evidence_only":
+        raise ValueError("Direct lookup DB identity/schema mismatch")
+    return data
+
+
+def assess(original, final, lookup, expected_hash):
+    scan_evidence.validate_pair({"status": "success", "raw_report": original},
+                                {"status": "success", "raw_report": final})
+    release, a = target(original)
+    final_release, b = target(final)
+    if release != final_release:
+        raise ValueError("Debian release changed")
+    if (not isinstance(expected_hash, str) or not DIGEST.fullmatch(expected_hash)
+            or lookup.get("db_sha256") != expected_hash or lookup.get("db_schema") != 2
+            or lookup.get("verdict") != "evidence_only"):
+        raise ValueError("DB evidence does not match frozen scan snapshot")
+    ai, bi = vendor.package_index(a), vendor.package_index(b)
+    records = defaultdict(list)
+    for record in lookup["records"]:
+        m = BUCKET.fullmatch(record["bucket"])
+        if not m or not isinstance(record["raw_advisory"], dict):
+            raise ValueError("Unexpected advisory record")
+        records[(record["source_package"], record["advisory_id"])].append((m[1], record["raw_advisory"]))
+
+    def thresholds(source, version, advisory):
+        result = []
+        for rel, raw in records.get((source, advisory), []):
+            fixed = raw.get("FixedVersion") or ""
+            if fixed and (not isinstance(fixed, str) or not vendor.VERSION.fullmatch(fixed) or fixed == "0"):
+                met = None
+            else:
+                met = vendor.ge(version, fixed) if fixed else None
+            result.append({"release": rel, "fixed_source_version": fixed,
+                           "threshold_met": met, "same_release": rel == release,
+                           "raw_status": raw.get("Status")})
+        return sorted(result, key=lambda x: (x["release"], str(x["fixed_source_version"])))
+
+    def group(t):
+        out = defaultdict(list)
+        for v in t.get("Vulnerabilities") or []:
+            out[(v["PkgName"], v["VulnerabilityID"])].append(v["InstalledVersion"])
+        return out
+
+    af, bf = group(a), group(b)
+    rows = []
+    for name, advisory in sorted(af.keys() | bf.keys()):
+        old, new = af.get((name, advisory), []), bf.get((name, advisory), [])
+        before = identity(ai, name)
+        after = identity(bi, name)
+        row = {"package": name, "advisory_id": advisory, "before_occurrences": len(old),
+               "after_occurrences": len(new), "before_reported_versions": sorted(set(old)),
+               "after_reported_versions": sorted(set(new)), "before_identity": before,
+               "after_identity": after, "thresholds": [], "verified_fixed": False}
+        if (not before or not after or before[1] != after[1] or before[3] != after[3]
+                or (old and set(old) != {before[0]}) or (new and set(new) != {after[0]})):
+            state = "identity_or_coverage_unknown"
+        else:
+            row["thresholds"] = thresholds(after[1], after[2], advisory)
+            same = [t for t in row["thresholds"] if t["same_release"]]
+            other = [t for t in row["thresholds"] if not t["same_release"]]
+            if not old:
+                state = "new_scanner_finding"
+            elif not new:
+                state = "no_longer_reported_not_verified_fixed"
+            elif same and all(t["threshold_met"] is True for t in same):
+                state = "scanner_disagrees_same_release_threshold"
+            elif any(t["threshold_met"] is True for t in other):
+                state = "other_release_fix_lead_only"
+            elif not same:
+                state = "same_release_record_missing"
+            elif any(t["threshold_met"] is None for t in same):
+                state = "same_release_fix_unknown"
+            else:
+                state = "same_release_threshold_not_met"
+        row["assessment"] = state
+        rows.append(row)
+
+    # Independently enumerate candidate source-package advisory matches, even
+    # when the scanner did not report them. A threshold is not a verdict.
+    candidate_db_rows = []
+    for entries in sorted(bi.items()):
+        name, identities = entries
+        for binary, source, sv, arch in sorted(identities):
+            for (record_source, advisory), _ in records.items():
+                if record_source != source:
+                    continue
+                evidence = thresholds(source, sv, advisory)
+                same = [x for x in evidence if x["same_release"]]
+                if not same or all(x["threshold_met"] is True for x in same):
+                    continue
+                candidate_db_rows.append({"package": name, "architecture": arch, "binary_version": binary,
+                                          "source_package": source, "source_version": sv,
+                                          "advisory_id": advisory, "thresholds": evidence,
+                                          "scanner_reported_name_match": any(
+                                              k[0].split(":")[0] == name and k[1] == advisory for k in bf),
+                                          "assessment": "review_only"})
+    return {"schema": "appsec.direct-db-review/v1", "db_sha256": expected_hash,
+            "original_image_id": original["Metadata"]["ImageID"],
+            "candidate_image_id": final["Metadata"]["ImageID"],
+            "before_os_occurrences": sum(map(len, af.values())),
+            "after_os_occurrences": sum(map(len, bf.values())),
+            "assessment_counts": dict(Counter(r["assessment"] for r in rows)),
+            "coverage": lookup["coverage"], "rows": rows,
+            "candidate_db_review_rows": candidate_db_rows,
+            "verified_fix_count": None, "publication_authorized": False,
+            "limitations": ["Other releases are leads, not proof of fixes.",
+                            "Package identity comes from scanner inventory; signed archive and native verification are separate.",
+                            "Counts cover Debian OS findings only; full scan remains authoritative for other targets.",
+                            "Missing DB records or findings are not proof of remediation."]}
+
+
+def review(original, final, executable, db_path, expected_hash):
+    lookup = read_db(executable, db_path, lookup_packages(original, final), expected_hash)
+    return lookup, assess(original, final, lookup, expected_hash)
