@@ -123,3 +123,49 @@ independently corroborated advisory fix verdicts (especially blank
 FixedVersion and Backports), and any additional distro-specific DB adapter.
 The reader cannot recover information absent from Trivy DB. Neither a
 higher version nor another release's threshold establishes a verified fix.
+
+## Phase 4: independent advisory corroboration
+
+V5 retains raw Trivy counts. Direct DB thresholds are not themselves a fix
+verdict. The worker now adds a separate vendor evidence section for each
+comparable Debian finding, bound to the exact final image ID, binary name,
+source name, versions, architecture and installed archive hash.
+
+A finding receives `vendor_supported_fix` only if all of these are true:
+
+- The source and binary versions both increased; identity is unambiguous.
+- The captured original official Debian tracker record is resolved for the
+  actual OS release, with a nonzero fixed source version crossed by the upgrade.
+- The tracker snapshot was fetched by the worker over verified HTTPS (or is
+  its existing local HTTPS cache). An operator-supplied snapshot remains
+  review evidence, not automatically authenticated vendor evidence.
+- The installed archive was obtained through the native authenticated Debian
+  stable/updates/security APT path and its installed identity is verified.
+- A contradictory higher same-release threshold in Trivy is absent.
+
+These are package-level advisory-supported findings, not source-code or
+runtime exploitability proof. The raw scanner findings, policy counts and
+publication gate are not changed. The report displays a separate advisory
+review count excluding supported residual occurrences, capped at original
+multiplicity. Already disappeared findings are never subtracted again.
+
+For official signed Backports, V5 correlates captured curl upstream ranges
+with the exact installed archive and source version, when the existing curl
+feed and binary discovery catalog are available. An upstream-only match is
+`upstream_fix_lead`; it does not establish Debian package applicability and
+is never subtracted from remaining findings. A newer release threshold alone,
+unknown FixedVersion, incomplete inventory, changed architecture, wrong image
+ID, missing archive evidence or contradictory records cannot authorize a fix.
+
+For the optional Backports experiment, existing V4 flags still govern the
+local trial, dependency additions, independent Syft/Grype scans and retention
+of non-regressing version-only candidates. In particular
+`APPSEC_V4_BACKPORT_VERSION_ONLY=true` permits retaining unchanged scanner
+findings only when the existing independent regression checks pass.
+This phase does not make Backports automatic, bypass approved source policy,
+or certify arbitrary distro builds.
+
+Regression coverage: tests/test_direct_db_vendor.py includes same-release
+thresholds, unauthenticated host snapshots, wrong archive/image identity,
+conflicting thresholds, duplicate occurrences and curl Backports leads.
+The tests have not been verified on WSL or a live scanner DB by the author.
