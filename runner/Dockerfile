@@ -4,8 +4,8 @@ FROM ${V5_GO_BUILDER_IMAGE} AS v5-reader
 WORKDIR /src
 ARG V5_GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=${V5_GOPROXY} GOTOOLCHAIN=local
-COPY tools/trivy-db-query/go.mod tools/trivy-db-query/main.go ./
-RUN CGO_ENABLED=0 go build -mod=mod -trimpath -o /appsec-db-query .
+COPY tools/trivy-db-query/go.mod tools/trivy-db-query/go.sum tools/trivy-db-query/main.go ./
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /appsec-db-query .
 
 FROM ${RUNNER_BASE_IMAGE} AS runtime
 
