@@ -978,6 +978,26 @@
       }
       const scans = pipeline?.scans || [], artifacts = pipeline?.artifacts || [], patches = pipeline?.patches || [], diffs = pipeline?.diffs || [];
       const orig = [...scans].reverse().find(s => s.phase === "original"), patched = [...scans].reverse().find(s => s.phase === "patched");
+      const direct=patched?.evidence?.direct_db_review;
+      if(direct){
+        const box=section(root,"V5 direct vulnerability database review");
+        if(direct.status!=="observed"){
+          box.appendChild(node("p","warning",direct.message||"Direct review unavailable; raw scanner results retained."));
+        }else{
+          showMetrics(box,[["Initial Debian findings",direct.before_os_occurrences],
+            ["Final Trivy Debian findings",direct.after_os_occurrences],
+            ["Still reported after upgrade",direct.still_reported_after_binary_upgrade_occurrences]]);
+          const v=direct.vendor_verification;
+          if(v?.status==="observed"){
+            showMetrics(box,[["Vendor-supported still reported",v.vendor_supported_still_reported_occurrences],
+              ["Remaining after advisory review",v.raw_after_os_without_vendor_supported_occurrences],
+              ["Unverified upstream/vendor leads",v.remaining_upstream_or_vendor_lead_occurrences]]);
+          }else if(v?.status==="unavailable"){
+            box.appendChild(node("p","warning",v.message||"Vendor evidence unavailable."));
+          }
+          box.appendChild(node("p","info-note","Counts are Debian package occurrences, not unique CVEs. Advisory review does not modify Trivy totals or authorize publication. Detailed evidence is in the HTML report."));
+        }
+      }
       const independent=orig?.evidence?.independent_scan, independentFinal=patched?.evidence?.independent_scan, independentDiff=patched?.evidence?.independent_comparison;
       if(independent||independentFinal){
         const box=section(root,"Independent Syft / Grype evidence");
