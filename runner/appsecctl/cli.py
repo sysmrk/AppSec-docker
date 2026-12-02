@@ -364,8 +364,8 @@ def scan_image(image_ref: str, phase: str, pipeline_id: str | None = None) -> st
         if direct_db_runtime.enabled() and phase in ("original", "patched"):
             scanner_for_scan = scan_evidence.local_image_id(trivy_image)
             try:
-                db_observation = direct_db_runtime.capture()
-            except (OSError, ValueError):
+                db_observation = direct_db_runtime.capture_scan_cache(scanner_for_scan, trivy_cache_volume, trivy_cache_shell)
+            except (OSError, ValueError, subprocess.SubprocessError):
                 db_observation = None
         db_metadata=trivy_cache_metadata(trivy_image,trivy_cache_volume)
         db_age=trivy_db_age_hours(db_metadata)
@@ -411,7 +411,7 @@ def scan_image(image_ref: str, phase: str, pipeline_id: str | None = None) -> st
                 if db_observation is None:
                     raise ValueError("Initial DB byte identity unavailable")
                 report["_appsec"]["direct_db_snapshot"] = direct_db_runtime.scan_evidence(
-                    db_observation, direct_db_runtime.capture(), scanner_for_scan,
+                    db_observation, direct_db_runtime.capture_scan_cache(scanner_for_scan, trivy_cache_volume, trivy_cache_shell), scanner_for_scan,
                     scan_evidence.local_image_id(trivy_image))
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                 report["_appsec"]["direct_db_snapshot"] = direct_db_runtime.unavailable(
