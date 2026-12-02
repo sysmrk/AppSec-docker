@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import re
 import subprocess
 
@@ -78,6 +79,12 @@ def patch_eligibility(scan: dict | None) -> dict:
         if prefix:
             for v in target.get("Vulnerabilities") or []:
                 counts[prefix + ("_fixable" if has_fix(v) else "_no_known_fix")] += 1
+    native = (os.getenv("APPSEC_V5_NATIVE_TEST", "false").strip().lower() == "true"
+              and os.getenv("APPSEC_V4_FLEET_TEST", "false").strip().lower() == "true")
+    info = (report.get("Metadata") or {}).get("OS") or {}
+    if native and info.get("Family") == "debian" and str(info.get("Name", "")).split(".")[0] in ("12", "13"):
+        return {**result, **counts, "eligible": True, "code": "NATIVE_REPOSITORY_CHECK_AVAILABLE",
+                "message": "Native APT checks approved repositories regardless of Trivy FixedVersion; an update is not guaranteed."}
     eligible = counts["os_fixable"] > 0
     return {**result, **counts, "eligible": eligible,
             "code": "PATCH_CANDIDATES_AVAILABLE" if eligible else "NO_FIXABLE_OS",
