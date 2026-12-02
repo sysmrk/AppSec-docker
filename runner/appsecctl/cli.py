@@ -728,6 +728,17 @@ def create_diff(pipeline_id: str, original_scan_id: str, patched_scan_id: str) -
                 if isinstance(exc, StopRequested):
                     raise
                 assessment = direct_db_runtime.unavailable("Direct DB review incomplete: " + safe_message(exc, "scan"))
+            if assessment.get("status") == "observed":
+                from . import vendor_verification
+                try:
+                    assessment = vendor_verification.attach(assessment, original_record["raw_report"],
+                                                            expected.get("execution_evidence") or {})
+                except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                    from .workflow_control import StopRequested
+                    if isinstance(exc, StopRequested):
+                        raise
+                    assessment["vendor_verification"] = {"status": "unavailable",
+                        "message": "Vendor review incomplete: " + safe_message(exc, "scan")}
             conn.execute("UPDATE scan_runs SET raw_report=jsonb_set(raw_report,'{_appsec,direct_db_review}',%s,true) WHERE id=%s",
                          (Jsonb(assessment), patched_scan_id))
         from .finding_comparison import compare_findings, stored_finding
