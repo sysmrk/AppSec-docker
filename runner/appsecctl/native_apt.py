@@ -59,13 +59,24 @@ def plan(image,report,mirrors,*,generic=False):
     rows=apt.inventory(image)
     if not generic and "nginx" not in rows:
         raise ValueError("Initial native backend is limited to trusted nginx images")
-    available=repo.availability(image,mirrors)
+    from . import severity_scope, version_targets
+    focused=severity_scope.focused(report)
+    selected=None
+    if focused:
+        selected,unmatched=version_targets.targets(report,{"image_id":image,"inventory":rows})
+        if unmatched:
+            raise ValueError("Unmatched HIGH/CRITICAL package identities; no broad upgrade permitted")
+        if not selected:
+            raise audit.scan_evidence.NoFixableOS("No HIGH/CRITICAL OS targets")
+    available=repo.availability(image,mirrors,targets=sorted(selected)) if focused else repo.availability(image,mirrors)
     if available["status"]!="repository_checked":
         checked=", ".join(str(x.get("mirror")) for x in available.get("attempts",[]))
         raise RuntimeError("APT_REPOSITORIES_UNAVAILABLE: Checked approved mirrors: "+checked)
     bulk_blocked=False
     try:
-        updates=changes(available["simulation"],rows)
+        if available.get("target_solver_blocked"):
+            raise ValueError("Native upgrade would add/remove/hold packages; manual review required")
+        updates=changes(available["simulation"],rows,allow_unchanged=True) if focused else changes(available["simulation"],rows)
     except ValueError as exc:
         # A valid authenticated probe can propose a bulk transaction that
         # violates our preservation policy. Do not abandon every package:
@@ -82,6 +93,8 @@ def plan(image,report,mirrors,*,generic=False):
             "updates":updates,"inventory":rows,"repository_attempts":available.get("attempts",[]),
             "report_sha256":hashlib.sha256(audit.input_bytes(report)).hexdigest(),
             "approval_required":bool(updates),"publication_authorized":False}
+    if focused:
+        result.update(selection_scope="critical_high_and_required_dependencies",target_packages=sorted(selected))
     if bulk_blocked:
         result["bulk_upgrade_status"]="blocked_preservation_policy_individual_trials_required"
     result["plan_sha256"]=apt.plan_digest(result)
