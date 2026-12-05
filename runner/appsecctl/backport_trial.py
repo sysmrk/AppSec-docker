@@ -116,7 +116,8 @@ def _ranked_catalog(plan,catalog):
         severity=max((c.get("original_highest_severity_rank",0) for c in rows),default=0)
         if ids:
             ranked.append(((-severity,-len(ids),-len(leads),source),
-                           {"source":source,"updates":updates,
+                           {"source":source,"updates":updates,"mirror":catalog["mirror"],
+                            "source_version":rows[0].get("source_version") or rows[0]["candidate"],
                             "archive_hashes":pins,
                             "required_hashes":sorted(pins.values()),
                             "dependency_closure_required":closure_required,
@@ -130,11 +131,35 @@ def _ranked_catalog(plan,catalog):
     return [row for _,row in sorted(ranked,key=lambda x:x[0])]
 
 def ranked_candidates(plan,catalog):
+    if comprehensive_v5():
+        from functools import cmp_to_key
+        priority=plan.get("mirror_priority") or [plan.get("mirror")]
+        choices=[]
+        for cat in binary.version_catalogs(catalog):
+            mirror=cat.get("mirror",plan.get("mirror"))
+            if mirror not in priority:
+                continue
+            choices.extend(_ranked_catalog({**plan,"mirror":mirror},cat))
+        groups={}
+        for choice in choices:
+            groups.setdefault(choice["source"],[]).append(choice)
+        def compare(a,b):
+            av,bv=a.get("source_version"),b.get("source_version")
+            if av and bv:
+                ab,ba=vendor.ge(av,bv),vendor.ge(bv,av)
+                if ab!=ba:
+                    return -1 if ab else 1
+            ak=(priority.index(a.get("mirror",plan.get("mirror"))),a["version_rank"])
+            bk=(priority.index(b.get("mirror",plan.get("mirror"))),b["version_rank"])
+            return (ak>bk)-(ak<bk)
+        ordered=sorted(groups,key=lambda src:(-max(c["severity_rank"] for c in groups[src]),
+                       -len({v for c in groups[src] for v in c["original_advisory_ids"]}),src))
+        return [c for src in ordered for c in sorted(groups[src],key=cmp_to_key(compare))]
     if catalog.get("status")!="completed":
         return []
     choices=_ranked_catalog(plan,catalog)
     for alternative in catalog.get("alternative_catalogs") or []:
-        if alternative.get("version_rank")==2 or (comprehensive_v5() and isinstance(alternative.get("version_rank"),int) and alternative["version_rank"]>2):
+        if alternative.get("version_rank")==2:
             choices.extend(_ranked_catalog(plan,alternative))
     return sorted(choices,key=lambda c:(-c["severity_rank"],-len(c["original_advisory_ids"]),
                                         c["source"],c["version_rank"],-c["unique_advisory_leads"]))
@@ -142,19 +167,20 @@ def ranked_candidates(plan,catalog):
 
 def candidate_group_review(plan,catalog,ranked):
     """Explain every discovered group, including those filtered before trial."""
-    eligible={(c["source"],c.get("version_rank",1)) for c in ranked}
+    eligible={(c.get("mirror",plan.get("mirror")),c["source"],c.get("version_rank",1)) for c in ranked}
     output=[]
-    for cat in [catalog,*catalog.get("alternative_catalogs",[])]:
+    for cat in binary.version_catalogs(catalog):
         groups={}
         for c in cat.get("candidates") or []:
             groups.setdefault(c["installed_source"],[]).append(c)
         rank=cat.get("version_rank",1)
+        mirror=cat.get("mirror",plan.get("mirror"))
         for source,rows in sorted(groups.items()):
             if not any(c.get("original_advisory_ids") for c in rows):
                 continue
             sim=(cat.get("simulations") or {}).get(source) or {}
             reasons=[]
-            if (source,rank) not in eligible:
+            if (mirror,source,rank) not in eligible:
                 if cat.get("status")!="completed":
                     reasons.append("incomplete_catalog")
                 if source in (cat.get("fallback_blocked_groups") or {}):
@@ -170,8 +196,8 @@ def candidate_group_review(plan,catalog,ranked):
                 reasons.extend((sim.get("closure_review") or {}).get("blockers") or [])
                 if not reasons:
                     reasons.append("transaction_not_eligible")
-            output.append({"source":source,"version_rank":rank,
-                           "status":"eligible" if (source,rank) in eligible else "blocked",
+            output.append({"source":source,"version_rank":rank,"mirror":mirror,
+                           "status":"eligible" if (mirror,source,rank) in eligible else "blocked",
                            "versions":{c["package"]:c["candidate"] for c in rows},
                            "reasons":sorted(set(reasons)),"simulation_reason":sim.get("reason")})
     return output
@@ -301,8 +327,12 @@ def attempt(plan,report,catalog,stable,authorized):
             if len(attempts)>=limit:
                 break
             job_watch.checkpoint()
-            candidate,result=_attempt_one(current_plan,report,selected,chosen)
-            attempts.append({**result,"version_rank":chosen.get("version_rank",1),
+            mirror=chosen.get("mirror",plan["mirror"])
+            if mirror not in authorized:
+                candidate,result=selected,{"status":"rejected","message":"Mirror authorization revoked"}
+            else:
+                candidate,result=_attempt_one({**current_plan,"mirror":mirror},report,selected,chosen)
+            attempts.append({**result,"mirror":mirror,"version_rank":chosen.get("version_rank",1),
                              "source":chosen["source"],"requested_updates":chosen.get("updates",{}),
                              "upstream_review_status":chosen.get("upstream_review_status","not_assessed")})
             attempted_sources.add(chosen["source"])
@@ -411,6 +441,8 @@ def _attempt_one(plan,report,stable,chosen):
                 row=trial["package_provenance"][name]
                 row["approved_index_digest_matched"]=old.get("approved_index_digest_matched",False)
                 row["repository_origin_status"]=old.get("repository_origin_status","not_independently_recorded")
+                if old.get("repository_mirror"):
+                    row["repository_mirror"]=old["repository_mirror"]
                 if old.get("repository_release"):
                     row["repository_release"]=old["repository_release"]
         # Exact root and dependency pins are sourced from the authenticated
@@ -422,6 +454,7 @@ def _attempt_one(plan,report,stable,chosen):
                     and row.get("archive_sha256")==digest):
                 row["repository_origin_status"]="debian_stable_backports_signed_index"
                 row["repository_release"]=str(report["Metadata"]["OS"]["Name"]).split(".")[0]
+                row["repository_mirror"]=plan["mirror"]
         baseline=stable["candidate_image_id"] if stable else plan["image_id"]
         from .optimization import offline_compare
         reports,hashes,scanner=offline_compare([baseline,trial["candidate_image_id"]],report["_appsec"]["scanner_image"])
