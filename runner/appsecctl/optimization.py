@@ -234,7 +234,9 @@ def offline_compare(images, scanner_ref):
             if manifest(working)!=hashes:
                 raise ValueError("DB copy mismatch")
             archive=tmp/"image.tar"
-            apt.run(["docker","image","save","--output",str(archive),image],600)
+            platform,info=scan_evidence.archive_platform(image)
+            apt.run(["docker","image","save","--platform",platform,"--output",str(archive),image],600)
+            proof=scan_evidence.archive_identity(archive,image,info)
             rel="/work/"+name+"/scan-"+str(index)
             cmd=["docker","run","--rm","--pull=never","--network","none","--cap-drop","ALL",
                  "--security-opt","no-new-privileges:true","--user","0:0","-v",volume+":/work",
@@ -246,10 +248,11 @@ def offline_compare(images, scanner_ref):
             from .cli import run_trivy_command
             run_trivy_command(cmd,"optimization-rescan",900)
             raw=json.loads((tmp/"report.json").read_text())
+            raw["_appsec"]={"verified":False,"scope":audit.SCOPE,"image_id":image,"scanner_image":scanner,"archive_identity":proof}
             scan_evidence.validate_report(raw,image)
             if manifest(working)!=hashes or manifest(frozen)!=hashes:
                 raise ValueError("Scanner DB changed")
-            raw["_appsec"]={"verified":True,"scope":audit.SCOPE,"image_id":image,"scanner_image":scanner}
+            raw["_appsec"]["verified"]=True
             row={"id":str(index),"phase":"original" if index==0 else "patched","status":"success","raw_report":raw}
             if not audit.verified(row):
                 raise ValueError("Verified scanner inventory unavailable")
