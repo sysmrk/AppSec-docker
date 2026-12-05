@@ -38,6 +38,45 @@ class ComprehensiveDiscoveryTests(unittest.TestCase):
         with patch.dict("os.environ",FLAGS),patch.object(trial,"_ranked_catalog",side_effect=choices):
             self.assertEqual([c["version_rank"] for c in trial.ranked_candidates({},catalog)],[1,2,3,4])
 
+    def test_newest_across_mirrors_with_priority_for_equal_version(self):
+        plan={"mirror":"iut","mirror_priority":["iut","iranserver","arvan"],
+              "inventory":{"curl":{"version":"1.0"}},"updates":{}}
+        def cat(mirror,version):
+            row={"package":"curl","installed_source":"curl","source_package":"curl",
+                 "source_version":version,"before":"1.0","candidate":version,
+                 "status":"signed_binary_found","security_status":"unverified","sha256":"a"*64,
+                 "original_advisory_ids":["CVE-2099-1111"],"original_no_fixed_version_ids":["CVE-2099-1111"]}
+            return {"status":"completed","mirror":mirror,"version_rank":1,"candidates":[row],
+                    "simulations":{"curl":{"status":"existing_package_upgrades_only",
+                                           "changes":{"curl":{"before":"1.0","after":version}}}}}
+        catalog=cat("iut","2.0")
+        catalog["additional_mirror_catalogs"]=[cat("iranserver","3.0"),cat("arvan","3.0")]
+        with patch.dict("os.environ",FLAGS):
+            ranked=trial.ranked_candidates(plan,catalog)
+            self.assertEqual([(x["mirror"],x["source_version"]) for x in ranked],
+                             [("iranserver","3.0"),("arvan","3.0"),("iut","2.0")])
+            self.assertTrue(all(x["original_no_fixed_version_ids"] for x in ranked))
+            reviews=trial.candidate_group_review(plan,catalog,ranked)
+            self.assertEqual(len(reviews),3)
+            self.assertTrue(all(x["status"]=="eligible" for x in reviews))
+            plan["mirror_priority"]=["iut","arvan"]
+            self.assertEqual(trial.select(plan,catalog)["mirror"],"arvan")
+
+    def test_unavailable_mirror_does_not_hide_healthy_catalog(self):
+        plan={"mirror":"iut","mirror_priority":["arvan","iut","iranserver"],
+              "repository_attempts":[{"mirror":"arvan","status":"index_endpoint_unavailable"}]}
+        def probe(image,report,p):
+            if p["mirror"]=="iut":
+                raise subprocess.TimeoutExpired(["docker"],30)
+            return {"status":"completed","mirror":p["mirror"],"candidate_count":1}
+        with patch.dict("os.environ",FLAGS),patch.object(binary.job_watch,"checkpoint"),patch.object(binary,"discover",side_effect=probe) as mocked:
+            result=binary.discover_all("image",{},plan)
+        self.assertEqual(mocked.call_count,2)
+        self.assertEqual(result["mirror"],"iranserver")
+        self.assertFalse(result["all_mirrors_completed"])
+        self.assertEqual([x["status"] for x in result["mirror_checks"]],
+                         ["index_endpoint_unavailable","transport_or_discovery_timeout","completed"])
+
     def test_filtered_candidate_reason_visible(self):
         catalog={"status":"completed","version_rank":1,"candidates":[
             {"package":"curl","candidate":"2.0","installed_source":"curl","source_version":"2.0",
