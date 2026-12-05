@@ -62,13 +62,26 @@ def plan(image,report,mirrors,*,generic=False):
     available=repo.availability(image,mirrors)
     if available["status"]!="repository_checked":
         raise ValueError("Approved repositories unavailable; no upgrade conclusion")
-    updates=changes(available["simulation"],rows)
+    bulk_blocked=False
+    try:
+        updates=changes(available["simulation"],rows)
+    except ValueError as exc:
+        # A valid authenticated probe can propose a bulk transaction that
+        # violates our preservation policy. Do not abandon every package:
+        # V5 discovery will try independent signed source-group closures.
+        if (not generic or os.getenv("APPSEC_V5_NATIVE_TEST","false").strip().lower()!="true"
+                or str(exc)!="Native upgrade would add/remove/hold packages; manual review required"):
+            raise
+        updates={}
+        bulk_blocked=True
     # Use native Debian ordering, not lexical or PEP 440 comparison.
     for row in updates.values():
         apt.container(image,'dpkg --compare-versions "$1" lt "$2"',[row["before"],row["after"]])
     result={"schema":SCHEMA,"image_id":image,"mirror":available["mirror"],"mirror_priority":list(mirrors),
             "updates":updates,"inventory":rows,"report_sha256":hashlib.sha256(audit.input_bytes(report)).hexdigest(),
             "approval_required":bool(updates),"publication_authorized":False}
+    if bulk_blocked:
+        result["bulk_upgrade_status"]="blocked_preservation_policy_individual_trials_required"
     result["plan_sha256"]=apt.plan_digest(result)
     return result
 
