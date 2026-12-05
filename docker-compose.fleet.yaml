@@ -3,6 +3,7 @@ services:
   api:
     environment:
       APPSEC_PACKAGE_REGION: ${APPSEC_PACKAGE_REGION:-iran}
+      APPSEC_PACKAGE_NETWORK: ${APPSEC_PACKAGE_NETWORK:-bridge}
       # Independent overlay, when selected by the launcher, overrides this.
       APPSEC_V4_INDEPENDENT_SCAN: "false"
       APPSEC_V4_EXTERNAL_TRIAL: ${APPSEC_V4_EXTERNAL_TRIAL:-false}
@@ -11,6 +12,7 @@ services:
   worker:
     environment:
       APPSEC_PACKAGE_REGION: ${APPSEC_PACKAGE_REGION:-iran}
+      APPSEC_PACKAGE_NETWORK: ${APPSEC_PACKAGE_NETWORK:-bridge}
       # Independent overlay, when selected by the launcher, overrides this.
       APPSEC_V4_INDEPENDENT_SCAN: "false"
       APPSEC_V4_BACKPORT_TRIAL: ${APPSEC_V4_BACKPORT_TRIAL:-false}
@@ -26,6 +28,7 @@ services:
   image-worker:
     environment:
       APPSEC_PACKAGE_REGION: ${APPSEC_PACKAGE_REGION:-iran}
+      APPSEC_PACKAGE_NETWORK: ${APPSEC_PACKAGE_NETWORK:-bridge}
       # Independent overlay, when selected by the launcher, overrides this.
       APPSEC_V4_INDEPENDENT_SCAN: "false"
       APPSEC_V4_BACKPORT_TRIAL: ${APPSEC_V4_BACKPORT_TRIAL:-false}
