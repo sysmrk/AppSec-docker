@@ -464,6 +464,7 @@ def scan_image(image_ref: str, phase: str, pipeline_id: str | None = None) -> st
 
 
 def generate_sbom(image_ref: str, phase: str, scan_id: str, pipeline_id: str | None = None) -> str:
+    from . import severity_scope
     artifact_id = str(uuid4())
     reports_dir = Path(env("REPORTS_DIR", "/reports"))
     reports_volume = env("REPORTS_VOLUME", "appsec_reports")
@@ -483,6 +484,7 @@ def generate_sbom(image_ref: str, phase: str, scan_id: str, pipeline_id: str | N
         trivy_image,
         "image",
         "--image-src", "docker",
+        *severity_scope.scanner_args(),
         "--format",
         "cyclonedx",
         "--output",
@@ -1006,9 +1008,10 @@ def write_pipeline_report_if_ready(pipeline_id: str) -> None:
 def print_summary(pipeline_id: str) -> None:
     with db.connect() as conn:
         summary = db.pipeline_summary(conn, pipeline_id)
+    from . import severity_scope
     if env("APPSEC_SUMMARY_COMPACT", "false").lower() == "true":
         print(json.dumps({"pipeline_id": pipeline_id, "status": (summary.get("pipeline") or {}).get("status"),
-                          "scans": [{k: scan.get(k) for k in ("id", "phase", "status", "critical_count", "high_count", "medium_count", "low_count", "unknown_count")} for scan in summary.get("scans", [])],
+                          "scans": [{k: scan.get(k) for k in (("id", "phase", "status", "critical_count", "high_count") if severity_scope.focused(scan.get("raw_report")) else ("id", "phase", "status", "critical_count", "high_count", "medium_count", "low_count", "unknown_count"))} for scan in summary.get("scans", [])],
                           "artifact_count": len(summary.get("artifacts", [])), "report_count": len(summary.get("reports", []))}, default=str), flush=True)
     else:
         print(json.dumps(summary, indent=2, default=str))
