@@ -172,6 +172,7 @@ def build(plan_data,report,approved,authorized_mirrors,*,generic=False):
         for record in candidate.get("package_provenance", {}).values():
             record["repository_origin_status"] = "debian_stable_authenticated_apt"
             record["repository_release"] = release
+            record["repository_mirror"] = plan_data["mirror"]
     return candidate
 
 
