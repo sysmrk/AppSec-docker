@@ -353,12 +353,24 @@ def direct_db_section(original, patched, verified_pair):
         html += '<p>Raw final Debian OS count: ' + e(vendor_review.get("raw_after_os_occurrences")) + ' · Raw final count excluding vendor-supported occurrences (advisory review only): ' + e(vendor_review.get("raw_after_os_without_vendor_supported_occurrences")) + '</p><p class="muted">' + e(vendor_review.get("note")) + '</p>'
     elif vendor_review:
         html += '<p>Independent vendor review unavailable: ' + e(vendor_review.get("message")) + '</p>'
+    residual = record.get("residual_review") or {}
+    if residual:
+        html += '<h3>Why findings remain — final occurrences</h3><p>All remaining Debian OS occurrences: ' + e(residual.get("remaining_occurrences")) + '</p>'
+        html += '<p class="muted">Each final occurrence has one primary explanation. Cross-release thresholds and upstream leads are research evidence, not confirmed fixes. Raw scanner counts are unchanged.</p>'
+        html += '<table><thead><tr><th>Reason</th><th>Occurrences</th></tr></thead><tbody>'
+        for reason, count in sorted((residual.get("by_reason") or {}).items(), key=lambda x:(-x[1],x[0])):
+            html += '<tr><td>' + e(reason.replace("_"," ")) + '</td><td>' + e(count) + '</td></tr>'
+        html += '</tbody></table><p>Version changes: ' + e(" · ".join(str(k)+": "+str(v) for k,v in sorted((residual.get("by_binary_change") or {}).items()))) + '</p>'
+        html += '<details><summary>Remaining findings by source package</summary><div class="table-scroll"><table><thead><tr><th>Source</th><th>Occurrences</th><th>Reason breakdown</th></tr></thead><tbody>'
+        for source in residual.get("by_source") or []:
+            html += '<tr><td>' + e(source["source"]) + '</td><td>' + e(source["occurrences"]) + '</td><td>' + e(" · ".join(k.replace("_"," ")+": "+str(v) for k,v in sorted(source["reasons"].items()))) + '</td></tr>'
+        html += '</tbody></table></div></details>'
     html += '<p>Still reported after binary upgrade: ' + e(record.get("still_reported_after_binary_upgrade_occurrences")) + ' · Still reported after source upgrade: ' + e(record.get("still_reported_after_source_upgrade_occurrences")) + ' (not verified fixed)</p>'
     html += '<p>Native inventory check: initial ' + e((record.get("original_native_inventory_check") or {}).get("package_identities")) + ' identities; final ' + e((record.get("candidate_native_inventory_check") or {}).get("package_identities")) + ' identities.</p>'
     html += '<table><thead><tr><th>Assessment</th><th>Package/advisory groups</th></tr></thead><tbody>'
     for status, count in sorted((record.get("assessment_counts") or {}).items()):
         html += '<tr><td>' + e(status) + '</td><td>' + e(count) + '</td></tr>'
-    html += '</tbody></table><details><summary>Before/after package and advisory evidence</summary><div class="table-scroll"><table><thead><tr><th>Package</th><th>Advisory</th><th>Installed before</th><th>Installed after</th><th>Source version after</th><th>Binary change</th><th>Occurrences before / after</th><th>DB thresholds by release</th><th>Assessment</th><th>Direct DB match</th><th>Fixed by DB</th><th>Vendor evidence</th></tr></thead><tbody>'
+    html += '</tbody></table><details><summary>Before/after package and advisory evidence</summary><div class="table-scroll"><table><thead><tr><th>Package</th><th>Advisory</th><th>Installed before</th><th>Installed after</th><th>Source version after</th><th>Binary change</th><th>Occurrences before / after</th><th>DB thresholds by release</th><th>Assessment</th><th>Direct DB match</th><th>Fixed by DB</th><th>Vendor evidence</th><th>Remaining reason</th></tr></thead><tbody>'
     for row in record.get("rows") or []:
         before = row.get("before_identity") or [None, None, None, None]
         after = row.get("after_identity") or [None, None, None, None]
@@ -371,7 +383,7 @@ def direct_db_section(original, patched, verified_pair):
             (uv.get("advisory") or {}).get("url")) if x)
         values = (row["package"], row["advisory_id"], before[0], after[0], after[2], row.get("binary_version_change"),
                   str(row["before_occurrences"]) + " / " + str(row["after_occurrences"]), thresholds, row["assessment"],
-                  row.get("direct_db_match"), row.get("fixed_by_db"), detail or "—")
+                  row.get("direct_db_match"), row.get("fixed_by_db"), detail or "—", row.get("residual_reason"))
         html += '<tr>' + "".join('<td>' + e(v) + '</td>' for v in values) + '</tr>'
     html += '</tbody></table></div></details>'
     review_only = [r for r in record.get("candidate_db_review_rows") or [] if not r.get("scanner_reported_name_match")]
