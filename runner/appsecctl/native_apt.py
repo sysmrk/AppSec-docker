@@ -165,9 +165,12 @@ def build(plan_data,report,approved,authorized_mirrors,*,generic=False):
     # This public entry point only uses DOWNLOAD: exact pins retrieved by
     # authenticated APT from the configured Debian stable/updates/security
     # suites. Never apply this marker to alternate downloaders or backports.
-    for record in candidate.get("package_provenance", {}).values():
-        record["repository_origin_status"] = "debian_stable_authenticated_apt"
-        record["repository_release"] = str(report["Metadata"]["OS"]["Name"]).split(".")[0]
+    os_info=(report.get("Metadata") or {}).get("OS") or {}
+    release=str(os_info.get("Name","")).split(".")[0]
+    if os_info.get("Family")=="debian" and release in ("12","13") and audit.verified({"status":"success","raw_report":report}):
+        for record in candidate.get("package_provenance", {}).values():
+            record["repository_origin_status"] = "debian_stable_authenticated_apt"
+            record["repository_release"] = release
     return candidate
 
 
