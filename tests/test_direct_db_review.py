@@ -81,6 +81,46 @@ class DirectDBReviewTests(unittest.TestCase):
             self.a["_appsec"]["verified"] = False
             self.assertFalse(scan_evidence.patch_eligibility(row)["eligible"])
 
+    def test_direct_db_fixed_only_for_covered_threshold_crossing(self):
+        data = lookup(base="2.0")
+        data["coverage"] = [{"bucket": "Debian 13", "source_package": "curl",
+                             "package_present": True, "records": 1}]
+        result = r.assess(self.a, self.b, data, HASH)
+        row = result["rows"][0]
+        self.assertEqual(row["direct_db_match"], "no_match")
+        self.assertTrue(row["fixed_by_db"])
+        self.assertTrue(row["db_scanner_disagreement"])
+        self.assertEqual(result["db_fixed_original_occurrences"], 1)
+        self.assertEqual(result["after_os_occurrences"], 1)
+        self.assertEqual(result["package_version_review"][0]["after_version"], "2.1~bpo13+1")
+
+    def test_direct_db_unknown_fixed_version_is_not_no_match(self):
+        data = lookup(other="2.0")
+        data["coverage"] = [{"bucket": "Debian 13", "source_package": "curl",
+                             "package_present": True, "records": 1}]
+        result = r.assess(self.a, self.b, data, HASH)
+        self.assertEqual(result["rows"][0]["direct_db_match"], "match_no_known_fix")
+        self.assertEqual(result["db_vulnerable_original_occurrences"], 1)
+        self.assertEqual(result["db_fixed_original_occurrences"], 0)
+
+    def test_missing_coverage_never_counts_as_fixed(self):
+        data = lookup(base="2.0")
+        for coverage in ([], [{"bucket": "Debian 13", "source_package": "curl",
+                               "package_present": True, "records": 2}]):
+            data["coverage"] = coverage
+            result = r.assess(self.a, self.b, data, HASH)
+            self.assertEqual(result["rows"][0]["direct_db_match"], "unknown")
+            self.assertEqual(result["db_unknown_original_occurrences"], 1)
+            self.assertFalse(result["rows"][0]["fixed_by_db"])
+
+    def test_existing_unaffected_threshold_is_not_upgrade_credit(self):
+        data = lookup(base="1.0")
+        data["coverage"] = [{"bucket": "Debian 13", "source_package": "curl",
+                             "package_present": True, "records": 1}]
+        result = r.assess(self.a, self.b, data, HASH)
+        self.assertEqual(result["rows"][0]["direct_db_match"], "no_match")
+        self.assertFalse(result["rows"][0]["fixed_by_db"])
+
     def test_native_mismatch_fails_closed(self):
         with patch.object(r, "native_inventory", return_value={"libcurl": {("1.0", "curl", "1.0", "amd64")}}):
             self.assertTrue(r.verify_inventory(self.a)["matches"])
