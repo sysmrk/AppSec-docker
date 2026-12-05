@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from . import fix_discovery as vendor, scan_evidence
+from . import fix_discovery as vendor, scan_evidence, severity_scope
 
 BUCKET = re.compile(r"debian ([0-9]+)", re.I)
 DIGEST = re.compile(r"[a-f0-9]{64}")
@@ -64,6 +64,8 @@ def read_db(executable, db_path, packages, expected_hash):
 def assess(original, final, lookup, expected_hash):
     scan_evidence.validate_pair({"status": "success", "raw_report": original},
                                 {"status": "success", "raw_report": final})
+    severity_scope.validate(original)
+    severity_scope.validate(final)
     release, a = target(original)
     final_release, b = target(final)
     if release != final_release:
@@ -183,6 +185,10 @@ def assess(original, final, lookup, expected_hash):
     for name, identities in sorted(bi.items()):
         for binary, source, sv, arch in sorted(identities):
             for advisory in sorted(source_advisories[source]):
+                if severity_scope.focused(original):
+                    # No unscoped DB-only CVEs in focused reports; severity
+                    # comes from the actual original/final Trivy finding.
+                    continue
                 evidence = thresholds(source, sv, advisory)
                 same = [x for x in evidence if x["same_release"]]
                 if not same or all(x["threshold_met"] is True for x in same):
