@@ -146,7 +146,10 @@ class Review:
         if not snapshot:
             return None
         record,digest,origin=snapshot
-        old,new=affected(record,ident,version(a[1])),affected(record,ident,version(b[1]))
+        try:
+            old,new=affected(record,ident,version(a[1])),affected(record,ident,version(b[1]))
+        except (AttributeError,TypeError,ValueError,KeyError):
+            return None
         if old is None or new is None:
             return None
         category={(True,False):"UPSTREAM_REMEDIATION_LEAD",(True,True):"UPSTREAM_BOTH_AFFECTED",
