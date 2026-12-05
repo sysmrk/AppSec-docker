@@ -85,7 +85,9 @@ def scan_one(ref, iid, scanner_id, frozen, manifest, output, label, timeout):
             raise RuntimeError("DB copy differs from frozen snapshot")
         (work / "output").mkdir()
         # Save the immutable local ID; a tag moving during the experiment cannot switch input.
-        run_checked(["docker", "image", "save", "--output", str(work / "image.tar"), iid], timeout)
+        platform, info = scan_evidence.archive_platform(iid)
+        run_checked(["docker", "image", "save", "--platform", platform, "--output", str(work / "image.tar"), iid], timeout)
+        proof = scan_evidence.archive_identity(work / "image.tar", iid, info)
         name = "appsec-v3-bench-" + uuid4().hex
         try:
             run_checked(scanner_args(scanner_id, work, name), timeout)
@@ -99,9 +101,10 @@ def scan_one(ref, iid, scanner_id, frozen, manifest, output, label, timeout):
         if snapshot_manifest(cache) != manifest:
             raise RuntimeError("Scanner database content changed during benchmark")
         report = json.loads((work / "output" / "report.json").read_text(encoding="utf-8"))
+        report["_appsec"] = {"verified": False, "scope": audit.SCOPE, "image_id": iid,
+                             "scanner_image": scanner_id, "archive_identity": proof}
         scan_evidence.validate_report(report, iid)
-        report["_appsec"] = {"verified": True, "scope": audit.SCOPE, "image_id": iid,
-                             "scanner_image": scanner_id}
+        report["_appsec"]["verified"] = True
         scan = {"id": label, "phase": "original" if label == "original" else "patched",
                 "status": "success", "image_ref": ref, "raw_report": report}
         if not audit.verified(scan):
