@@ -82,6 +82,8 @@ def _ranked_catalog(plan,catalog):
         if source in (catalog.get("fallback_blocked_groups") or {}):
             continue
         sim=(catalog.get("simulations") or {}).get(source) or {}
+        if comprehensive_v5() and len({c.get("source_version") for c in rows})!=1:
+            continue
         if sim.get("status") not in ("existing_package_upgrades_only","dependency_additions_not_authorized") or any(
             c.get("status")!="signed_binary_found" or c.get("security_status")=="UPSTREAM_REGRESSION_LEAD" or
             c.get("source_package")!=source or not re.fullmatch(r"[a-f0-9]{64}",c.get("sha256") or "") for c in rows):
@@ -132,10 +134,47 @@ def ranked_candidates(plan,catalog):
         return []
     choices=_ranked_catalog(plan,catalog)
     for alternative in catalog.get("alternative_catalogs") or []:
-        if alternative.get("version_rank")==2:
+        if alternative.get("version_rank")==2 or (comprehensive_v5() and isinstance(alternative.get("version_rank"),int) and alternative["version_rank"]>2):
             choices.extend(_ranked_catalog(plan,alternative))
     return sorted(choices,key=lambda c:(-c["severity_rank"],-len(c["original_advisory_ids"]),
                                         c["source"],c["version_rank"],-c["unique_advisory_leads"]))
+
+
+def candidate_group_review(plan,catalog,ranked):
+    """Explain every discovered group, including those filtered before trial."""
+    eligible={(c["source"],c.get("version_rank",1)) for c in ranked}
+    output=[]
+    for cat in [catalog,*catalog.get("alternative_catalogs",[])]:
+        groups={}
+        for c in cat.get("candidates") or []:
+            groups.setdefault(c["installed_source"],[]).append(c)
+        rank=cat.get("version_rank",1)
+        for source,rows in sorted(groups.items()):
+            if not any(c.get("original_advisory_ids") for c in rows):
+                continue
+            sim=(cat.get("simulations") or {}).get(source) or {}
+            reasons=[]
+            if (source,rank) not in eligible:
+                if cat.get("status")!="completed":
+                    reasons.append("incomplete_catalog")
+                if source in (cat.get("fallback_blocked_groups") or {}):
+                    reasons.append(cat["fallback_blocked_groups"][source])
+                if any(c.get("status")!="signed_binary_found" for c in rows):
+                    reasons.append("archive_identity_unverified")
+                if any(c.get("security_status")=="UPSTREAM_REGRESSION_LEAD" for c in rows):
+                    reasons.append("upstream_regression_lead")
+                if len({c.get("source_version") for c in rows})!=1:
+                    reasons.append("mixed_source_versions")
+                if sim.get("status") not in ("existing_package_upgrades_only","dependency_additions_not_authorized"):
+                    reasons.append(sim.get("status") or "simulation_missing")
+                reasons.extend((sim.get("closure_review") or {}).get("blockers") or [])
+                if not reasons:
+                    reasons.append("transaction_not_eligible")
+            output.append({"source":source,"version_rank":rank,
+                           "status":"eligible" if (source,rank) in eligible else "blocked",
+                           "versions":{c["package"]:c["candidate"] for c in rows},
+                           "reasons":sorted(set(reasons)),"simulation_reason":sim.get("reason")})
+    return output
 
 
 def select(plan,catalog):
@@ -244,7 +283,8 @@ def attempt(plan,report,catalog,stable,authorized):
     # option is attempted unless its source group is already accepted.
     limit=len(ranked) if comprehensive_v5() else trial_limit()
     if not ranked or plan["mirror"] not in authorized:
-        return stable,{"status":"not_attempted","message":"No eligible signed source group or approved mirror"}
+        return stable,{"status":"not_attempted","message":"No eligible signed source group or approved mirror",
+                       "candidate_group_review":candidate_group_review(plan,catalog,ranked)}
     attempts=[]
     accepted_groups=[]
     version_only_groups=[]
@@ -279,6 +319,7 @@ def attempt(plan,report,catalog,stable,authorized):
                 cleanup(previous)
         eligible_sources={c["source"] for c in ranked}
         summary={"attempts":attempts,"eligible_groups":len(eligible_sources),"trial_limit":limit,
+                 "candidate_group_review":candidate_group_review(plan,catalog,ranked),
                  "strategy":"all_eligible_version_options" if comprehensive_v5() else "bounded_legacy_trials",
                  "unattempted_sources":sorted(eligible_sources-attempted_sources),
                  "eligible_version_options":len(ranked),"skipped_alternatives":skipped_alternatives,
