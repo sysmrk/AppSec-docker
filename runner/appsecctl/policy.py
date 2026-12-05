@@ -51,7 +51,11 @@ def evaluate(scan: dict[str, Any], rules: dict[str, Any] | None = None) -> tuple
     active_rules = normalize_rules(rules) if rules else rules_from_env()
     violations = []
 
+    from . import severity_scope
+    focused = severity_scope.focused(scan.get("raw_report"))
     for severity, field in SEVERITY_FIELDS.items():
+        if focused and severity.upper() not in severity_scope.LEVELS:
+            continue
         count = int(scan.get(field) or 0)
         limit = int(active_rules[f"max_{severity}"])
         if count > limit:
