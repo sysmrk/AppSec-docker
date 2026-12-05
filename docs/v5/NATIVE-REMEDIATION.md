@@ -256,3 +256,32 @@ The launcher now prefers explicitly saved V4/V5 pilot flags over inherited
 shell variables when V5 is enabled in .env, and verifies that the worker
 actually uses the selected scanner mode. The independent Compose overlay is
 opt-in; stale inherited Grype settings must not affect a Trivy-only test.
+
+### Extended version discovery and diagnostics
+
+The V5 probe now enumerates available higher version ranks from all four
+authenticated suites in the selected mirror, not only the two highest
+Backports ranks. Candidate groups are attempted in order until a compatible
+version is retained, subject to exact archive and dependency closure checks.
+If the authenticated bulk simulation proposes removals/additions/held
+packages, V5 continues with individually verified source-group transactions;
+it never executes the blocked bulk plan.
+
+The existing 2,000 installed-package limit, 12,000 catalog-line reporting
+limit, 30-minute discovery timeout, per-transaction closure limits, exact
+source grouping and regression checks remain. No version available from
+the selected authenticated indices is not a claim about all mirrors or
+all possible versions. Missing package index coverage is unknown.
+The package report includes candidate rank and pre-trial exclusion reasons,
+including incompatible dependencies and unverified archive identities.
+
+An approved index endpoint returning a redirect or 404 can now be skipped
+only when the associated APT repository errors are explained by that
+specific failure. The next approved mirror is independently authenticated;
+redirect following, bad signature acceptance and TLS bypass remain forbidden.
+
+CI fixes: the offline benchmark scanner runs as the owner of the temporary
+host snapshot with an explicit cache directory; both Trivy DBs are
+prefetched. Synthetic offline native APT tests no longer receive a false
+repository-origin assertion. These changes address observed CI failures;
+the final commit's workflow result must still be checked.
