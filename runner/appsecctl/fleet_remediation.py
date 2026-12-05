@@ -176,6 +176,9 @@ def patch(scan_id):
     summary={"status":"planned" if plan["updates"] else "no_updates","mirror":plan["mirror"],
              "updates":plan["updates"],"installed_package_count":len(plan["inventory"]),
              "plan_sha256":plan["plan_sha256"],"message":"All installed packages checked using stable, updates and security repositories. Optional local Backports trial evaluated separately; no removals."}
+    if plan.get("bulk_upgrade_status"):
+        summary["bulk_upgrade_status"]=plan["bulk_upgrade_status"]
+        summary["message"]="Bulk transaction blocked by preservation policy; individual exact signed version trials will continue."
     _record_plan(scan_id,summary)
     from . import binary_discovery
     try:
