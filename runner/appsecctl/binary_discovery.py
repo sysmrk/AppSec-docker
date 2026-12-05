@@ -502,3 +502,67 @@ def discover(image,report,plan):
     finally:
         subprocess.run(["docker","rm","-f",name],check=False,timeout=30,
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+
+def discover_all(image,report,plan):
+    """Probe each authorized mirror separately; never merge unsigned indexes.
+
+    The legacy primary catalog remains the primary display contract. Additional
+    catalogs retain their own signed archive metadata and solver simulations.
+    """
+    if not comprehensive_enabled():
+        return discover(image,report,plan)
+    from . import apt_repository_review as repository_review
+    from .workflow_control import StopRequested
+    from .errors import safe_message
+    priority=list(plan["mirror_priority"])
+    if not priority or len(priority)!=len(set(priority)):
+        raise ValueError("Invalid authorized mirror priority")
+    previously_failed={a["mirror"]:a["status"] for a in plan.get("repository_attempts",[])
+                       if a["status"] in ("transport_unavailable","index_endpoint_unavailable")}
+    checks=[]
+    catalogs=[]
+    for mirror in priority:
+        apt.package_mirrors.require_debian(mirror)
+        job_watch.checkpoint()
+        if mirror in previously_failed:
+            checks.append({"mirror":mirror,"status":previously_failed[mirror],
+                           "message":"Approved endpoint unavailable during initial APT probe"})
+            continue
+        try:
+            catalog=discover(image,report,{**plan,"mirror":mirror})
+        except StopRequested:
+            raise
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+            status="discovery_unavailable"
+            if isinstance(exc,subprocess.CalledProcessError):
+                if repository_review.endpoint_unavailable(exc.stderr,apt.MIRRORS[mirror]):
+                    status="index_endpoint_unavailable"
+                elif repository_review.transport_error(exc.stderr):
+                    status="transport_unavailable"
+                else:
+                    status="validation_or_tool_failure"
+            elif isinstance(exc,subprocess.TimeoutExpired):
+                status="transport_or_discovery_timeout"
+            checks.append({"mirror":mirror,"status":status,"message":safe_message(exc,"patch_build")})
+            continue
+        checks.append({"mirror":mirror,"status":catalog["status"],
+                       "candidate_count":catalog.get("candidate_count"),
+                       "version_round_count":catalog.get("version_round_count")})
+        catalogs.append(catalog)
+    primary=next((c for c in catalogs if c.get("mirror")==plan["mirror"]),None)
+    if primary is None:
+        primary=next(iter(catalogs),{"status":"unavailable","mirror":plan["mirror"],
+                                    "message":"No approved signed package catalog available"})
+    return {**primary,"additional_mirror_catalogs":[c for c in catalogs if c is not primary],
+            "mirror_checks":checks,"mirror_priority":priority,
+            "all_mirrors_completed":all(c["status"]=="completed" for c in checks)}
+
+
+def mirror_catalogs(catalog):
+    return [catalog, *(catalog.get("additional_mirror_catalogs") or [])]
+
+
+def version_catalogs(catalog):
+    return [version for mirror in mirror_catalogs(catalog)
+            for version in [mirror, *(mirror.get("alternative_catalogs") or [])]]
