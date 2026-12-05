@@ -331,7 +331,11 @@ def direct_db_section(original, patched, verified_pair):
             trials = "; ".join(" / ".join(str(x) for x in (t.get("status"), t.get("reason"),
                                   ", ".join(t.get("blockers") or [])) if x)
                                for t in p.get("trial_outcomes") or [])
-            values.append(" · ".join(x for x in (choices, trials) if x) or "—")
+            rejected = "; ".join("rank " + str(g.get("version_rank")) + ": " +
+                                 ", ".join(g.get("reasons") or []) +
+                                 (" / " + g["simulation_reason"] if g.get("simulation_reason") else "")
+                                 for g in p.get("candidate_group_review") or [] if g.get("status")=="blocked")
+            values.append(" · ".join(x for x in (choices, trials, rejected) if x) or "—")
             html += '<tr>' + "".join('<td>' + e(v) + '</td>' for v in values) + '</tr>'
         html += '</tbody></table></div>'
     vendor_review = record.get("vendor_verification") or {}
