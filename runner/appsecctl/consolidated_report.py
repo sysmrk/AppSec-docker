@@ -321,10 +321,17 @@ def direct_db_section(original, patched, verified_pair):
     if "package_version_review" in record:
         html += '<h3>All originally vulnerable packages — direct DB result</h3><p>Fixed by DB applicability: ' + e(record.get("db_fixed_original_occurrences")) + ' · Still matches (including unknown fix version): ' + e(record.get("db_vulnerable_original_occurrences")) + ' · Unresolved: ' + e(record.get("db_unknown_original_occurrences")) + '</p>'
         html += '<p class="muted">All initial severities. Fixed by DB means the installed source version crossed an applicable same-release threshold; not independent runtime proof. Missing or contradictory evidence remains unresolved. Raw Trivy totals are separate.</p>'
-        html += '<div class="table-scroll"><table><thead><tr><th>Package</th><th>Installed before</th><th>Installed after</th><th>Source version after</th><th>Change</th><th>Initial</th><th>Final Trivy</th><th>Fixed by DB</th><th>DB matches</th><th>Match without known fix</th><th>Unresolved</th></tr></thead><tbody>'
+        html += '<div class="table-scroll"><table><thead><tr><th>Package</th><th>Installed before</th><th>Installed after</th><th>Source version after</th><th>Change</th><th>Initial</th><th>Final Trivy</th><th>Fixed by DB</th><th>DB matches</th><th>Match without known fix</th><th>Unresolved</th><th>Upgrade outcome</th><th>Newer repository versions / trial details</th></tr></thead><tbody>'
         for p in record["package_version_review"]:
             values = [p.get(k) for k in ("package", "before_version", "after_version", "source_version_after", "version_change", "initial_occurrences", "final_scanner_occurrences", "fixed_by_db", "db_vulnerable_match", "db_match_no_known_fix")]
             values.append(p["db_unknown"] + p["db_no_match_without_upgrade"])
+            values.append(p.get("upgrade_status"))
+            choices = "; ".join(suite + ": " + ", ".join(versions)
+                                for suite, versions in (p.get("newer_versions_by_suite") or {}).items() if versions)
+            trials = "; ".join(" / ".join(str(x) for x in (t.get("status"), t.get("reason"),
+                                  ", ".join(t.get("blockers") or [])) if x)
+                               for t in p.get("trial_outcomes") or [])
+            values.append(" · ".join(x for x in (choices, trials) if x) or "—")
             html += '<tr>' + "".join('<td>' + e(v) + '</td>' for v in values) + '</tr>'
         html += '</tbody></table></div>'
     vendor_review = record.get("vendor_verification") or {}
