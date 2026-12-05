@@ -53,5 +53,6 @@ jobs:
           docker pull aquasec/trivy:latest
           docker pull nginx:stable
           mkdir -p "$RUNNER_TEMP/v5-db"
-          docker run --rm -v "$RUNNER_TEMP/v5-db:/root/.cache/trivy" aquasec/trivy:latest image --download-db-only
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$RUNNER_TEMP/v5-db:/cache" aquasec/trivy:latest image --cache-dir /cache --no-progress --download-db-only
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$RUNNER_TEMP/v5-db:/cache" aquasec/trivy:latest image --cache-dir /cache --no-progress --download-java-db-only
           PYTHONPATH=runner python3 tests/integration_v5_real_db.py --scanner aquasec/trivy:latest --image nginx:stable --cache "$RUNNER_TEMP/v5-db" --reader /tmp/appsec-db-query
