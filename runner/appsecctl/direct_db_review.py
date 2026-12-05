@@ -219,34 +219,50 @@ def assess(original, final, lookup, expected_hash):
     package_rows = [p for p in per_package.values() if p["initial_occurrences"]]
     fleet_plan = (original.get("_appsec") or {}).get("fleet_plan") or {}
     discovery = fleet_plan.get("binary_discovery") or {}
-    catalog = discovery.get("official_repository_catalog") or {}
+    catalogs = [discovery, *(discovery.get("additional_mirror_catalogs") or [])]
     available = {}
-    for entry in catalog.get("packages") or []:
-        available.setdefault(entry["package"].split(":")[0], []).append(entry)
+    for mirror in catalogs:
+        catalog = mirror.get("official_repository_catalog") or {}
+        for entry in catalog.get("packages") or []:
+            available.setdefault(entry["package"].split(":")[0], []).append(
+                {**entry, "mirror": mirror.get("mirror"), "catalog_status": catalog.get("status")})
+    complete = discovery.get("all_mirrors_completed", discovery.get("status")=="completed")
     attempts = (fleet_plan.get("backport_trial") or {}).get("attempts") or []
     group_reviews = (fleet_plan.get("backport_trial") or {}).get("candidate_group_review") or []
     for item in package_rows:
         candidates = available.get(item["package"].split(":")[0], [])
-        item["newer_versions_by_suite"] = candidates[0].get("newer_versions", {}) if len(candidates) == 1 else {}
+        by_suite = defaultdict(set)
+        for candidate in candidates:
+            for suite, versions in (candidate.get("newer_versions") or {}).items():
+                by_suite[suite].update(versions)
+        item["newer_versions_by_suite"] = {s: sorted(v) for s,v in by_suite.items()}
+        item["repository_versions_by_mirror"] = [
+            {"mirror": c.get("mirror"), "newer_versions": c.get("newer_versions", {}),
+             "identity_observed": c.get("repository_identity_observed",
+                                       any((c.get("available_versions") or {}).values()))}
+            for c in candidates]
+        item["repository_coverage_complete"] = bool(complete)
         related = [a for a in attempts if item["source_package"] == a.get("source")]
         item["trial_outcomes"] = [{"status": a.get("status"), "reason": a.get("message"),
-                                   "version_rank": a.get("version_rank"),
+                                   "version_rank": a.get("version_rank"), "mirror": a.get("mirror"),
                                    "blockers": a.get("blockers", [])} for a in related]
         item["candidate_group_review"] = [g for g in group_reviews if g.get("source")==item["source_package"]]
         if item["version_change"] == "upgraded":
             item["upgrade_status"] = "installed_newer_version"
-        elif (catalog.get("status") != "completed" or len(candidates) != 1
-              or not candidates[0].get("repository_identity_observed",
-                                       any((candidates[0].get("available_versions") or {}).values()))):
-            item["upgrade_status"] = "repository_coverage_unknown"
-        elif not candidates[0].get("has_newer_version"):
-            item["upgrade_status"] = "no_newer_version_in_checked_repositories"
+        elif not any(c.get("has_newer_version") for c in candidates):
+            identity_observed = bool(candidates) and all(c.get("catalog_status")=="completed"
+                and c.get("repository_identity_observed",any((c.get("available_versions") or {}).values()))
+                for c in candidates)
+            item["upgrade_status"] = ("no_newer_version_in_checked_repositories"
+                                     if complete and identity_observed else "repository_coverage_unknown")
         elif related:
             item["upgrade_status"] = "newer_version_trial_not_retained"
         else:
             item["upgrade_status"] = "newer_version_not_installed_review_required"
     return {"schema": "appsec.direct-db-review/v1", "db_sha256": expected_hash,
             "package_version_review": package_rows,
+            "repository_mirror_checks": discovery.get("mirror_checks", []),
+            "repository_coverage_complete": bool(complete),
             "db_fixed_original_occurrences": sum(p["fixed_by_db"] for p in package_rows),
             "db_vulnerable_original_occurrences": sum(p["db_vulnerable_match"] + p["db_match_no_known_fix"] for p in package_rows),
             "db_unknown_original_occurrences": sum(p["db_unknown"] + p["db_no_match_without_upgrade"] for p in package_rows),
