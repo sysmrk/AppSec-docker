@@ -342,6 +342,7 @@ def trivy_runtime() -> tuple[str, list[str], list[str]]:
 
 
 def scan_image(image_ref: str, phase: str, pipeline_id: str | None = None) -> str:
+    from . import severity_scope
     scan_id = str(uuid4())
     reports_dir = Path(env("REPORTS_DIR", "/reports"))
     reports_volume = env("REPORTS_VOLUME", "appsec_reports")
@@ -387,6 +388,7 @@ def scan_image(image_ref: str, phase: str, pipeline_id: str | None = None) -> st
         "--pkg-types",
         "os,library",
         "--list-all-pkgs",
+        *severity_scope.scanner_args(),
         "--ignore-unfixed=false",
         "--format",
         "json",
@@ -400,10 +402,11 @@ def scan_image(image_ref: str, phase: str, pipeline_id: str | None = None) -> st
         scan_evidence.validate_report(report, expected_id)
         if scan_evidence.local_image_id(image_ref) != expected_id:
             raise RuntimeError("SCAN_EVIDENCE_INVALID: Image reference changed during scan")
-        report["_appsec"] = {"scope": "os,library; all fix statuses", "image_id": expected_id,
+        report["_appsec"] = {"scope": severity_scope.scope(), "image_id": expected_id,
                              "verified": True,
                              "os_package_count": sum(len(t.get("Packages") or []) for t in report["Results"] if t.get("Class") == "os-pkgs"),
                              "application_package_count": sum(len(t.get("Packages") or []) for t in report["Results"] if t.get("Class") == "lang-pkgs")}
+        severity_scope.validate(report)
         if trivy_cache_metadata(trivy_image,trivy_cache_volume)!=db_metadata:
             raise RuntimeError("TRIVY_DB: Database metadata changed during scan")
         if direct_db_runtime.enabled() and phase in ("original", "patched"):
