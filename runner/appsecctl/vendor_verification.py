@@ -96,6 +96,65 @@ def upstream_lead(row, archive, catalog, release):
     return matches[0] if matches and all(x == matches[0] for x in matches) else None
 
 
+def residual_reason(row, evidence, captured, trusted_tracker):
+    """Explain every final occurrence without inferring a fix from a version jump."""
+    before, after = row.get("before_identity"), row.get("after_identity")
+    if row.get("assessment") == "identity_or_coverage_unknown" or not after:
+        return "identity_or_coverage_unknown"
+    if evidence.get("status") in ("vendor_supported_fix", "upstream_fix_lead",
+                                  "vendor_threshold_lead", "conflicting_advisory"):
+        return evidence["status"]
+    if not row.get("before_occurrences"):
+        return "newly_reported"
+    items = captured.get((row["package"], row["advisory_id"], before[0], before[1], before[2]), []) if before else []
+    if items and all(item == items[0] for item in items):
+        same = items[0].get("vendor_release") or {}
+        fixed = same.get("fixed_version")
+        if same.get("status") == "resolved" and isinstance(fixed,str) and vendor.VERSION.fullmatch(fixed):
+            if fixed == "0":
+                return "vendor_not_affected_review"
+            if vendor.ge(after[2],fixed):
+                return "vendor_threshold_met_review"
+            return "vendor_threshold_not_met"
+        if same.get("status") == "open":
+            if any(t.get("same_release") is False and t.get("threshold_met") is True
+                   for t in row.get("thresholds") or []):
+                return "vendor_open_other_release_threshold_met"
+            return "vendor_open"
+        if same.get("status") == "undetermined":
+            return "vendor_undetermined"
+    if row.get("direct_db_match") == "no_match":
+        return "scanner_db_disagreement"
+    if row.get("direct_db_match") == "vulnerable_match":
+        return "db_threshold_not_met"
+    if row.get("direct_db_match") == "match_no_known_fix":
+        if any(t.get("same_release") is False and t.get("threshold_met") is True
+               for t in row.get("thresholds") or []):
+            return "other_release_threshold_met_only"
+        return "db_no_known_fix_vendor_evidence_missing"
+    return "insufficient_evidence"
+
+
+def residual_summary(rows):
+    by_reason=Counter()
+    by_change=Counter()
+    by_source=defaultdict(Counter)
+    for row in rows:
+        n=row.get("after_occurrences",0)
+        if not n:
+            continue
+        reason=row["residual_reason"]
+        change=row.get("binary_version_change","unknown")
+        source=(row.get("after_identity") or [None,None])[1] or "unmapped"
+        by_reason[reason]+=n
+        by_change[change]+=n
+        by_source[source][reason]+=n
+    return {"remaining_occurrences":sum(by_reason.values()),
+            "by_reason":dict(by_reason),"by_binary_change":dict(by_change),
+            "by_source":[{"source":source,"occurrences":sum(counts.values()),"reasons":dict(counts)}
+                         for source,counts in sorted(by_source.items(),key=lambda x:(-sum(x[1].values()),x[0]))]}
+
+
 def attach(review, original, execution):
     """Annotate grouped findings, preserve all raw totals and policy inputs."""
     if review.get("status") != "observed":
@@ -142,14 +201,15 @@ def attach(review, original, execution):
                 if upstream:
                     evidence.update(status="upstream_fix_lead", reason="Upstream range excludes exact candidate source version; distribution patch content remains unverified",
                                     upstream=upstream)
-        rows.append({**row, "vendor_verification": evidence})
+        rows.append({**row, "vendor_verification": evidence,
+                     "residual_reason": residual_reason(row,evidence,captured,trusted_tracker) if row.get("after_occurrences") else None})
     supported = [r for r in rows if r["vendor_verification"]["status"] == "vendor_supported_fix"]
     # Only initial occurrences may receive remediation credit. A higher
     # final multiplicity remains in the raw residual count.
     supported_remaining = sum(min(r["before_occurrences"], r["after_occurrences"]) for r in supported)
     leads = sum(r["after_occurrences"] for r in rows
                 if r["vendor_verification"]["status"] in ("upstream_fix_lead", "vendor_threshold_lead"))
-    return {**review, "rows": rows, "vendor_verification": {
+    return {**review, "rows": rows, "residual_review": residual_summary(rows), "vendor_verification": {
         "status": "observed", "assessment_counts": dict(Counter(r["vendor_verification"]["status"] for r in rows)),
         "authenticated_tracker_snapshot": bool(trusted_tracker),
         "candidate_archive_evidence_bound": bool(bound),
