@@ -106,6 +106,32 @@ class ComprehensiveDiscoveryTests(unittest.TestCase):
                         origins=origins,pins=pins,authorized=["iut"])
                 self.assertEqual(mocked.call_count,2)
 
+    def test_operator_package_network_is_bridge_only(self):
+        import json
+        with patch.dict("os.environ",{"APPSEC_PACKAGE_NETWORK":"appsec-mtu-test"}):
+            with patch.object(mirrors.apt,"run",return_value=json.dumps([
+                    {"Name":"appsec-mtu-test","Driver":"bridge","Internal":False}])) as inspect:
+                self.assertEqual(mirrors.apt.package_network(),"appsec-mtu-test")
+                inspect.assert_called_once_with(["docker","network","inspect","appsec-mtu-test"],30)
+            with patch.object(mirrors.apt,"run",return_value=json.dumps([
+                    {"Name":"appsec-mtu-test","Driver":"bridge","Internal":True}])):
+                with self.assertRaises(ValueError):
+                    mirrors.apt.package_network()
+        for value in ("host","none","default","--privileged",""):
+            with patch.dict("os.environ",{"APPSEC_PACKAGE_NETWORK":value}),patch.object(mirrors.apt,"run") as inspect:
+                with self.assertRaises(ValueError):
+                    mirrors.apt.package_network()
+                inspect.assert_not_called()
+
+    def test_socket_wait_timeout_is_transport_not_trust(self):
+        diagnostic=("E: Failed to fetch https://repo.example/debian/dists/bookworm/InRelease  "
+                    "Could not wait for server fd - select (11: Resource temporarily unavailable) "
+                    "[IP: 192.0.2.1 443]\n"
+                    "E: Some index files failed to download. They have been ignored, or old ones used instead.")
+        self.assertTrue(mirrors.transport_error(diagnostic))
+        self.assertFalse(mirrors.transport_error(diagnostic+"\nE: NO_PUBKEY ABC"))
+        self.assertFalse(mirrors.transport_error(diagnostic+"\nE: Certificate verification failed"))
+
     def test_filtered_candidate_reason_visible(self):
         catalog={"status":"completed","version_rank":1,"candidates":[
             {"package":"curl","candidate":"2.0","installed_source":"curl","source_version":"2.0",
