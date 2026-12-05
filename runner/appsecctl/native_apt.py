@@ -123,7 +123,7 @@ def download(image,mirror,updates,dest,*,script=DOWNLOAD,endpoints=None,ca_bundl
     main,security=endpoints if endpoints is not None else apt.MIRRORS[mirror]
     container="appsec-apt-download-"+uuid4().hex
     try:
-        apt.run(["docker","create","--name",container,"--pull=never","--user","0:0",
+        apt.run(["docker","create","--name",container,"--pull=never","--network",apt.package_network(),"--user","0:0",
                  "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
                  "--entrypoint","/bin/sh",image,"-ec",script,"lab",main,security,*args],60)
         if ca_bundle is not None:
