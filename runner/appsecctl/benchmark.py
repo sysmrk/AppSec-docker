@@ -62,10 +62,11 @@ def run_checked(command, timeout):
 def scanner_args(scanner_id, work, name):
     return ["docker", "run", "--rm", "--name", name, "--pull=never", "--network", "none",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--mount", f"type=bind,src={work / 'cache'},dst=/root/.cache/trivy",
+            "--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp",
+            "--mount", f"type=bind,src={work / 'cache'},dst=/cache",
             "--mount", f"type=bind,src={work / 'image.tar'},dst=/image.tar,readonly",
             "--mount", f"type=bind,src={work / 'output'},dst=/output",
-            scanner_id, "image", "--input", "/image.tar",
+            scanner_id, "image", "--cache-dir", "/cache", "--input", "/image.tar",
             "--scanners", "vuln", "--pkg-types", "os,library", "--list-all-pkgs",
             "--ignore-unfixed=false", "--ignorefile", "/dev/null",
             "--skip-db-update", "--skip-java-db-update", "--offline-scan",
