@@ -135,6 +135,11 @@ def patch_eligibility(scan: dict | None) -> dict:
         validate_report(report, evidence["image_id"])
     except (RuntimeError, TypeError, AttributeError):
         return result
+    from . import severity_scope
+    try:
+        severity_scope.validate(report)
+    except RuntimeError:
+        return result
     counts = dict(os_fixable=0, os_no_known_fix=0, application_fixable=0, application_no_known_fix=0)
     for target in report["Results"]:
         prefix = {"os-pkgs": "os", "lang-pkgs": "application"}.get(target.get("Class"))
@@ -144,6 +149,9 @@ def patch_eligibility(scan: dict | None) -> dict:
     native = (os.getenv("APPSEC_V5_NATIVE_TEST", "false").strip().lower() == "true"
               and os.getenv("APPSEC_V4_FLEET_TEST", "false").strip().lower() == "true")
     info = (report.get("Metadata") or {}).get("OS") or {}
+    if severity_scope.focused(report) and not (counts["os_fixable"]+counts["os_no_known_fix"]):
+        return {**result,**counts,"eligible":False,"code":"NO_FIXABLE_OS",
+                "message":"No HIGH/CRITICAL OS findings; package remediation is not required in this scope."}
     if native and info.get("Family") == "debian" and str(info.get("Name", "")).split(".")[0] in ("12", "13"):
         return {**result, **counts, "eligible": True, "code": "NATIVE_REPOSITORY_CHECK_AVAILABLE",
                 "message": "Native APT checks approved repositories regardless of Trivy FixedVersion; an update is not guaranteed."}
