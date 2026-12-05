@@ -121,6 +121,42 @@ class DirectDBReviewTests(unittest.TestCase):
         self.assertEqual(result["rows"][0]["direct_db_match"], "no_match")
         self.assertFalse(result["rows"][0]["fixed_by_db"])
 
+    def test_upstream_input_available_without_tracker(self):
+        from appsecctl import fix_discovery
+        self.a["_appsec"]["fix_discovery"]={"status":"unavailable"}
+        rows=fix_discovery.scanner_findings(self.a)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["id"],CVE)
+        self.assertEqual(rows[0]["source_package"],"curl")
+        self.assertEqual(rows[0]["installed_source_version"],"1.0")
+        self.assertEqual(rows[0]["scanner_fixed_version"],"")
+
+    def test_remaining_reason_counts_all_occurrences_without_suppression(self):
+        from appsecctl import vendor_verification as evidence
+        data=lookup(other="2.0")
+        data["coverage"]=[{"bucket":"Debian 13","source_package":"curl",
+                           "package_present":True,"records":1}]
+        result=r.assess(self.a,self.b,data,HASH)
+        result["status"]="observed"
+        result=evidence.attach(result,self.a,{})
+        self.assertEqual(result["residual_review"]["by_reason"],{"other_release_threshold_met_only":1})
+        self.assertEqual(result["residual_review"]["by_binary_change"],{"upgraded":1})
+        self.assertEqual(result["residual_review"]["remaining_occurrences"],1)
+        self.assertEqual(result["after_os_occurrences"],1)
+        self.assertFalse(result["rows"][0]["verified_fixed"])
+        self.assertEqual(result["vendor_verification"]["vendor_supported_still_reported_occurrences"],0)
+        self.assertEqual(result["residual_review"]["by_source"][0]["source"],"curl")
+
+    def test_residual_counts_duplicates_and_new_findings(self):
+        from appsecctl import vendor_verification as evidence
+        final=scan("b","2.1",[CVE,CVE,"CVE-2099-0002"])
+        result=r.assess(self.a,final,lookup(),HASH)
+        result["status"]="observed"
+        result=evidence.attach(result,self.a,{})
+        self.assertEqual(result["residual_review"]["remaining_occurrences"],3)
+        self.assertEqual(sum(result["residual_review"]["by_reason"].values()),3)
+        self.assertEqual(result["residual_review"]["by_reason"]["newly_reported"],1)
+
     def test_native_mismatch_fails_closed(self):
         with patch.object(r, "native_inventory", return_value={"libcurl": {("1.0", "curl", "1.0", "amd64")}}):
             self.assertTrue(r.verify_inventory(self.a)["matches"])
