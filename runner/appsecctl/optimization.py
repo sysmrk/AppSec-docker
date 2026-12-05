@@ -279,6 +279,9 @@ def execute(task):
     if not audit.verified(scan):
         raise ValueError("Scan no longer verified")
     raw=scan["raw_report"]
+    from . import severity_scope
+    if severity_scope.enabled() and not severity_scope.focused(raw):
+        raise ValueError("New HIGH/CRITICAL scan required for optimization")
     image=raw["_appsec"]["image_id"]
     op=task["operation"]
     if task["state"]=="planning":
@@ -333,6 +336,7 @@ def execute(task):
     unknown=sum(c["coverage_unknown"] or 0 for c in comparison["cohorts"].values())
     result={**candidate,"rescan_required":False,"comparison":"frozen_db",
             "database_sha256":hashes,"scanner_image_id":scanner,
+            "severity_scope":"critical_high" if severity_scope.focused(raw) else "all_severities",
             "base_severity":before,"candidate_severity":after,"original_severity":candidate_review.counts(reports[0]["raw_report"]),
             "frozen_reports":reports,"introduced":comparison["introduced"],
             "coverage_unknown":unknown,"overall_coverage_unknown":sum(c["coverage_unknown"] or 0 for c in overall["cohorts"].values()),"base_findings":comparison["original_findings"],
