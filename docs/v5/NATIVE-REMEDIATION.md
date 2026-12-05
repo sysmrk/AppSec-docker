@@ -285,3 +285,37 @@ host snapshot with an explicit cache directory; both Trivy DBs are
 prefetched. Synthetic offline native APT tests no longer receive a false
 repository-origin assertion. These changes address observed CI failures;
 the final commit's workflow result must still be checked.
+
+### Multi-mirror version selection and archive identity
+
+V5 discovery independently examines each configured approved mirror in the
+active region, preserving a per-mirror catalog and every available higher
+version rank. Endpoints proven unavailable during the initial probe are
+reported and not retried during the same discovery. An invalid or incomplete
+mirror is never evidence that no newer version exists. Within each source
+group choose the highest compatible Debian source version across the
+authenticated catalogs, with operator mirror priority breaking ties.
+Do not enable international sources implicitly in Iran mode.
+
+The cumulative transaction preserves exact archive hashes. Previously
+accepted unchanged archives retain their recorded source; newly selected
+archives are downloaded from the selected approved mirror. Independently
+authenticate each origin and compare all hashes, then validate the entire
+transaction using the existing networkless native APT build, installed
+inventory and scanner regression gates. Rejection, missing exact archives,
+revoked authorization and dependency conflicts remain visible; a newer
+version is not guaranteed to be installable. No arbitrary archive substitution.
+
+Offline archive scans now export one inspected platform and verify the
+saved image configuration hash, platform and root filesystem DiffIDs.
+The local Docker ID and Trivy config ID can differ with the containerd
+image store. Preserve the scanner's original Metadata.ImageID and require
+the checked archive identity instead of rewriting it or dropping validation.
+Live scan identity checks remain unchanged. Single-platform export requires
+Docker's platform-selective image save support.
+
+On the earlier CI revision e57f572ac24fd5b058c1f8afca6c57e9b1263b66,
+the real Trivy DB/NGINX native inventory contract passed. The full general
+validate workflow passed on de208e9720dea7227a7b5f9929ef9e0f1cab9fd5.
+These results do not certify later multi-mirror changes or an actual
+comprehensive patch on the operator's WSL host.
