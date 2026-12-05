@@ -140,6 +140,26 @@ echo '@@COMPLETE'
 done
 '''
 
+def comprehensive_enabled():
+    return (os.getenv("APPSEC_V5_NATIVE_TEST","false").strip().lower()=="true"
+            and os.getenv("APPSEC_V4_FLEET_TEST","false").strip().lower()=="true")
+
+
+def probe_script():
+    if not comprehensive_enabled():
+        return PROBE
+    # Number of rows for the most represented package is an upper bound
+    # on distinct available version ranks. Stop once a rank is empty.
+    # Preserve the legacy PROBE prefix used by archive_script.
+    script = PROBE.replace("for version_rank in 1 2; do",
+        """max_rank=$(awk '{n[$1]++} END{m=1;for(p in n)if(n[p]>m)m=n[p];print m}' "$work/versions")
+for version_rank in $(seq 1 "$max_rank"); do""")
+    script = script.replace('if test "$count" -gt 256;', 'if test "$count" -gt 2000;')
+    script = script.replace('if test "$groups" -gt 24;', 'if test "$groups" -gt 2000;')
+    script = script.replace("echo '@@COMPLETE'\ndone", "echo '@@COMPLETE'\nif test \"$count\" -eq 0; then break; fi\ndone")
+    return script
+
+
 def metadata(text,name,version):
     records=set()
     for block in re.split(r"\n\s*\n",text.strip()):
@@ -225,7 +245,7 @@ def simulation(text,exit_code,inventory,pins,holds):
         result["status"]="existing_package_upgrades_only"
     return result
 
-def parse(output,inventory,findings):
+def parse(output,inventory,findings,*,comprehensive=False):
     lines=output.splitlines()
     if not lines or lines[-1]!="@@COMPLETE":
         raise ValueError("Incomplete Backports probe")
@@ -312,7 +332,7 @@ def parse(output,inventory,findings):
                 simulations[src],[c for c in candidates if c["installed_source"]==src],inventory,archives)
         else:
             raise ValueError("Unexpected Backports probe output")
-    if len(candidates)>256 or len(simulations)>24:
+    if len(candidates)>(2000 if comprehensive else 256) or len(simulations)>(2000 if comprehensive else 24):
         raise ValueError("Probe exceeds candidate limits")
     for c in candidates:
         c["dependency_status"]=simulations.get(c["installed_source"],{}).get("status","not_simulated")
@@ -369,35 +389,42 @@ def parse_repository_catalog(output,inventory,selected,release):
 
 
 def parse_version_rounds(output,inventory,findings):
-    """Two independent, bounded probes against the same authenticated indexes."""
-    parts=re.split(r"^@@VERSIONROUND\t([12])\n",output,flags=re.M)
-    if len(parts)!=5 or parts[0] or parts[1]!="1" or parts[3]!="2":
+    """Parse complete, contiguous version rounds from one signed index snapshot."""
+    comprehensive=comprehensive_enabled()
+    parts=re.split(r"^@@VERSIONROUND\t([1-9][0-9]*)\n",output,flags=re.M)
+    if parts[0] or len(parts)<3 or len(parts)%2!=1 or (not comprehensive and len(parts)!=5):
         raise ValueError("Incomplete version round evidence")
-    primary=parse(parts[2],inventory,findings)
-    fallback=parse(parts[4],inventory,findings)
-    primary["version_rank"]=1
-    fallback["version_rank"]=2
+    catalogs=[]
+    for rank,(raw_rank,body) in enumerate(zip(parts[1::2],parts[2::2]),1):
+        if raw_rank!=str(rank):
+            raise ValueError("Non-contiguous version round evidence")
+        catalog=parse(body,inventory,findings,comprehensive=comprehensive)
+        catalog["version_rank"]=rank
+        catalogs.append(catalog)
+    primary=catalogs[0]
     # Never construct an alternative from only a subset of a source group's
     # primary binaries, or silently mix different source versions.
     latest={}
     for c in primary["candidates"]:
         latest.setdefault(c["installed_source"],{})[c["package"]]=c
-    older={}
-    for c in fallback["candidates"]:
-        older.setdefault(c["installed_source"],{})[c["package"]]=c
-    blocked={}
-    for source,rows in older.items():
-        first=latest.get(source,{})
-        if set(rows)!=set(first):
-            blocked[source]="incomplete_source_group"
-        elif any(c.get("status")!="signed_binary_found" or
-                 not vendor.ge(first[n]["candidate"],c["candidate"]) or
-                 vendor.ge(c["candidate"],first[n]["candidate"]) for n,c in rows.items()):
-            blocked[source]="alternative_identity_or_order_unverified"
-        elif len({c.get("source_version") for c in rows.values()})!=1:
-            blocked[source]="mixed_source_versions"
-    fallback["fallback_blocked_groups"]=blocked
-    primary["alternative_catalogs"]=[fallback]
+    for fallback in catalogs[1:]:
+        older={}
+        for c in fallback["candidates"]:
+            older.setdefault(c["installed_source"],{})[c["package"]]=c
+        blocked={}
+        for source,rows in older.items():
+            first=latest.get(source,{})
+            if set(rows)!=set(first):
+                blocked[source]="incomplete_source_group"
+            elif any(c.get("status")!="signed_binary_found" or
+                     not vendor.ge(first[n]["candidate"],c["candidate"]) or
+                     vendor.ge(c["candidate"],first[n]["candidate"]) for n,c in rows.items()):
+                blocked[source]="alternative_identity_or_order_unverified"
+            elif len({c.get("source_version") for c in rows.values()})!=1:
+                blocked[source]="mixed_source_versions"
+        fallback["fallback_blocked_groups"]=blocked
+    primary["alternative_catalogs"]=catalogs[1:]
+    primary["version_round_count"]=len(catalogs)
     return primary
 
 
@@ -447,7 +474,7 @@ def discover(image,report,plan):
     try:
         output=apt.run(["docker","run","--rm","--name",name,"--pull=never","--user","0:0",
              "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
-             "--entrypoint","/bin/sh",image,"-ec",PROBE,"probe",main,security,release,*version_targets.ordered_inventory(inventory,selected)],420)
+             "--entrypoint","/bin/sh",image,"-ec",probe_script(),"probe",main,security,release,*version_targets.ordered_inventory(inventory,selected)],1800 if comprehensive_enabled() else 420)
         evidence=(report.get("_appsec") or {}).get("fix_discovery") or {}
         findings=evidence.get("findings") or []
         catalog_text,marker,rounds=output.partition("@@ENDREPOSITORIES\n")
