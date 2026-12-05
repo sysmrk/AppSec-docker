@@ -331,7 +331,10 @@ def attempt(plan,report,catalog,stable,authorized):
             if mirror not in authorized:
                 candidate,result=selected,{"status":"rejected","message":"Mirror authorization revoked"}
             else:
-                candidate,result=_attempt_one({**current_plan,"mirror":mirror},report,selected,chosen)
+                trial_plan={**current_plan,"mirror":mirror}
+                if comprehensive_v5():
+                    trial_plan["mirror_priority"]=[m for m in plan.get("mirror_priority",[plan["mirror"]]) if m in authorized]
+                candidate,result=_attempt_one(trial_plan,report,selected,chosen)
             attempts.append({**result,"mirror":mirror,"version_rank":chosen.get("version_rank",1),
                              "source":chosen["source"],"requested_updates":chosen.get("updates",{}),
                              "upstream_review_status":chosen.get("upstream_review_status","not_assessed")})
@@ -421,6 +424,49 @@ def cumulative_archive_pins(plan,stable,chosen):
     return pins
 
 
+def download_pinned_groups(image,updates,dest,*,release,origins,pins,authorized):
+    """Retrieve exact cumulative archives from their own approved mirrors.
+
+    Each group is authenticated independently. The offline APT build then
+    resolves and validates the whole pinned transaction, without downloading
+    dependencies or removing any packages. No version/hash substitution.
+    """
+    import tempfile
+    from pathlib import Path
+    from . import apt_provenance
+    if release not in ("bookworm","trixie") or set(origins)!=set(updates) or set(pins)!=set(updates):
+        raise ValueError("Incomplete cumulative archive origins or pins")
+    if not set(origins.values())<=set(authorized):
+        raise RuntimeError("APT_TRANSACTION_BLOCKED: Previously pinned archive mirror is no longer authorized")
+    prefix=binary.PROBE.split('apt-cache madison "$@"',1)[0]
+    script='main=$1; security=$2; shift 2\nset -- "$main" "$security" '+release+' "$@"\n'+prefix+'''
+mkdir -p /tmp/appsec-download
+cd /tmp/appsec-download
+apt-get download "$@"
+'''
+    dest=Path(dest)
+    hashes={}
+    for mirror in authorized:
+        group={n:u for n,u in updates.items() if origins[n]==mirror}
+        if not group:
+            continue
+        apt.package_mirrors.require_debian(mirror)
+        job_watch.checkpoint()
+        with tempfile.TemporaryDirectory(prefix="appsec-mirror-",dir=dest.parent) as tmp:
+            directory=Path(tmp)
+            downloaded=native_apt.download(image,mirror,group,directory,script=script)
+            apt_provenance.archive_manifest(directory,group,downloaded,apt.run,{n:pins[n] for n in group})
+            for file in directory.iterdir():
+                target=dest/file.name
+                if target.exists():
+                    raise ValueError("Duplicate archive filename in cumulative transaction")
+                file.rename(target)
+            hashes.update(downloaded)
+    if len(hashes)!=len(updates):
+        raise ValueError("Incomplete multi-mirror archive set")
+    return hashes
+
+
 def _attempt_one(plan,report,stable,chosen):
     trial=None
     accepted=False
@@ -436,10 +482,24 @@ def _attempt_one(plan,report,stable,chosen):
             raise ValueError("Cumulative dependency addition budget exceeded")
         if cumulative_additions and not dependency_trial.enabled():
             raise ValueError("Dependency trials disabled")
-        trial=native_apt._build_exact(combined,generic=True,
-                                      archive_script=archive_script(release,allow_additions=bool(cumulative_additions)),
-                                      required_hashes=sorted(pins.values()),required_archive_sha256=pins,
-                                      allow_additions=bool(cumulative_additions))
+        if comprehensive_v5():
+            records=(stable or {}).get("package_provenance") or {}
+            origins={n:(plan["mirror"] if n in incremental else
+                        records.get(n,{}).get("repository_mirror") or (stable or {}).get("mirror") or plan["mirror"])
+                     for n in combined["updates"]}
+            combined["archive_mirrors"]=origins
+            combined["plan_sha256"]=apt.plan_digest(combined)
+            def downloader(image,updates,dest):
+                return download_pinned_groups(image,updates,dest,release=release,origins=origins,pins=pins,
+                                              authorized=plan["mirror_priority"])
+            trial=native_apt._build_exact(combined,generic=True,downloader=downloader,
+                                          required_hashes=sorted(pins.values()),required_archive_sha256=pins,
+                                          allow_additions=bool(cumulative_additions))
+        else:
+            trial=native_apt._build_exact(combined,generic=True,
+                                          archive_script=archive_script(release,allow_additions=bool(cumulative_additions)),
+                                          required_hashes=sorted(pins.values()),required_archive_sha256=pins,
+                                          allow_additions=bool(cumulative_additions))
         # Re-pinning a previously observed archive is not new proof of an
         # independently matched signed index record. Preserve its evidence level.
         if stable:
