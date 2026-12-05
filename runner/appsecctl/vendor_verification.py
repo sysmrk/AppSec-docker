@@ -58,7 +58,10 @@ def upstream_lead(row, archive, catalog, release):
     if after[1] != "curl":
         return None
     matches = []
-    for cat in [catalog, *(catalog.get("alternative_catalogs") or [])]:
+    from .binary_discovery import version_catalogs
+    for cat in version_catalogs(catalog):
+        if archive.get("repository_mirror") and cat.get("mirror") != archive["repository_mirror"]:
+            continue
         if cat.get("status") != "completed" or cat.get("suite") != vendor.RELEASES[release] + "-backports":
             continue
         review = cat.get("curl_upstream_review") or {}
