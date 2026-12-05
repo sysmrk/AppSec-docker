@@ -10,6 +10,10 @@ import subprocess
 from typing import Any
 
 _CATALOG = [
+    ("APT_REPOSITORY_TRUST", r"^APT_REPOSITORY_TRUST:", "APT mirror failed authenticated validation", "Inspect the named approved repository and its TLS, signatures and Release metadata. Do not disable trust verification.", False),
+    ("APT_REPOSITORIES_UNAVAILABLE", r"^APT_REPOSITORIES_UNAVAILABLE:", "No approved APT mirror could be reached", "Check approved mirror availability and priority; package coverage is unresolved.", True),
+    ("APT_TRANSACTION_BLOCKED", r"^APT_TRANSACTION_BLOCKED:", "APT transaction was not compatible", "Inspect exact version pins, dependency closure and preservation constraints. Other independent candidates may still be considered.", False),
+    ("TRIVY_DB_AGE", r"vulnerability database was built .*max allowed age", "Scanner vulnerability database exceeds its allowed age", "Refresh the configured scanner database or select the intended Trivy-only local mode.", True),
     ("SCAN_STAGE_TIMEOUT", r"^SCAN_STAGE_TIMEOUT:", "Scanner stage exceeded its time limit", "Review stage timing, registry connectivity and scanner logs. Adjust the stage timeout for large images; verify scanner container cleanup before a new scan.", True),
     ("NO_FIXABLE_OS", r"^NO_FIXABLE_OS:|No fixable OS vulnerabilities for Copa", "No known OS fixes available", "Finish without patching. Review remaining OS risks and application dependency updates separately.", False),
     ("SCAN_EVIDENCE_INVALID", r"^SCAN_EVIDENCE_INVALID:", "Scan or image evidence could not be verified", "Review image identity, scanner results and supported OS. Create a fresh scan if required; do not publish unverified output.", False),
