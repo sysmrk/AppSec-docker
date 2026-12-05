@@ -442,13 +442,8 @@ def curl_range_review(result,findings,image):
     if not rows:
         return
     try:
-        with Path("/vendor-snapshots/curl-vuln.json").open("rb") as stream:
-            if not 0<=time.time()-os.fstat(stream.fileno()).st_mtime<6*3600:
-                raise ValueError("stale")
-            data=stream.read(16*1024*1024+1)
-        if len(data)>16*1024*1024:
-            raise ValueError("oversized")
-        feed=json.loads(data)
+        from . import upstream_snapshot
+        data,feed,origin=upstream_snapshot.curl_feed()
         old={c["installed_source_version"] for c in rows}
         new={c["source_version"] for c in rows}
         if len(old)!=1 or len(new)!=1:
@@ -460,14 +455,14 @@ def curl_range_review(result,findings,image):
         result["curl_upstream_review"]={"status":"completed","snapshot_sha256":hashlib.sha256(data).hexdigest(),
             "original_upstream":a[1],"candidate_upstream":b[1],
             "finding_breakdown":review["finding_breakdown"],"full_feed_review":review["full_feed_review"],
-            "feed_origin":"operator_host_snapshot","feed_url":"https://curl.se/docs/vuln.json",
+            "feed_origin":origin,"feed_url":"https://curl.se/docs/vuln.json",
             "advisory_evidence":review["findings"],
             "new_exposure_ids":[v["id"] for v in review["new_upstream_exposure_leads"]]}
         if review["new_upstream_exposure_leads"]:
             for c in rows:
                 c["security_status"]="UPSTREAM_REGRESSION_LEAD"
-    except (OSError,ValueError,TypeError,KeyError):
-        result["curl_upstream_review"]={"status":"unavailable","message":"Fresh compatible optional host curl feed required"}
+    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
+        result["curl_upstream_review"]={"status":"unavailable","message":"Fresh compatible curl advisory feed or valid upstream version mapping unavailable"}
 
 def discover(image,report,plan):
     inventory=plan["inventory"]
@@ -485,7 +480,7 @@ def discover(image,report,plan):
              "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
              "--entrypoint","/bin/sh",image,"-ec",probe_script(),"probe",main,security,release,*version_targets.ordered_inventory(inventory,selected)],1800 if comprehensive_enabled() else 420)
         evidence=(report.get("_appsec") or {}).get("fix_discovery") or {}
-        findings=evidence.get("findings") or []
+        findings=evidence.get("findings") or vendor.scanner_findings(report)
         catalog_text,marker,rounds=output.partition("@@ENDREPOSITORIES\n")
         if not marker:
             raise ValueError("Missing official repository catalog")
