@@ -3,12 +3,16 @@ services:
   api:
     environment:
       APPSEC_PACKAGE_REGION: ${APPSEC_PACKAGE_REGION:-iran}
+      # Independent overlay, when selected by the launcher, overrides this.
+      APPSEC_V4_INDEPENDENT_SCAN: "false"
       APPSEC_V4_EXTERNAL_TRIAL: ${APPSEC_V4_EXTERNAL_TRIAL:-false}
     volumes:
       - ./fix-discovery-cache:/vendor-snapshots:ro
   worker:
     environment:
       APPSEC_PACKAGE_REGION: ${APPSEC_PACKAGE_REGION:-iran}
+      # Independent overlay, when selected by the launcher, overrides this.
+      APPSEC_V4_INDEPENDENT_SCAN: "false"
       APPSEC_V4_BACKPORT_TRIAL: ${APPSEC_V4_BACKPORT_TRIAL:-false}
       APPSEC_V4_BACKPORT_DEPENDENCIES: ${APPSEC_V4_BACKPORT_DEPENDENCIES:-false}
       APPSEC_V4_BACKPORT_VERSION_ONLY: ${APPSEC_V4_BACKPORT_VERSION_ONLY:-false}
@@ -22,6 +26,8 @@ services:
   image-worker:
     environment:
       APPSEC_PACKAGE_REGION: ${APPSEC_PACKAGE_REGION:-iran}
+      # Independent overlay, when selected by the launcher, overrides this.
+      APPSEC_V4_INDEPENDENT_SCAN: "false"
       APPSEC_V4_BACKPORT_TRIAL: ${APPSEC_V4_BACKPORT_TRIAL:-false}
       APPSEC_V4_BACKPORT_DEPENDENCIES: ${APPSEC_V4_BACKPORT_DEPENDENCIES:-false}
       APPSEC_V4_BACKPORT_VERSION_ONLY: ${APPSEC_V4_BACKPORT_VERSION_ONLY:-false}
