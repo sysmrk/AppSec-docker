@@ -41,8 +41,15 @@ def lookup_packages(original, final):
     packages = set()
     for report in (original, final):
         _, t = target(report)
-        for entries in vendor.package_index(t).values():
-            packages.update(p[1] for p in entries)
+        index=vendor.package_index(t)
+        if severity_scope.focused(report):
+            for v in t.get("Vulnerabilities") or []:
+                matched=identity(index,v["PkgName"],v["InstalledVersion"])
+                if matched:
+                    packages.add(matched[1])
+        else:
+            for entries in index.values():
+                packages.update(p[1] for p in entries)
     if not packages:
         raise ValueError("No exact source package identities available")
     return sorted(packages)
