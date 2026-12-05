@@ -110,6 +110,13 @@ class VendorTests(unittest.TestCase):
         result = v.attach(r, o, e)
         self.assertEqual(result["rows"][0]["vendor_verification"]["status"], "upstream_fix_lead")
         self.assertEqual(result["vendor_verification"]["raw_after_os_without_vendor_supported_occurrences"], 1)
+        finding["upstream"]={"category":"UPSTREAM_BOTH_AFFECTED","original_affected":True,
+                              "candidate_affected":True}
+        result=v.attach(r,o,e)
+        self.assertEqual(result["rows"][0]["vendor_verification"]["status"],"upstream_still_affected")
+        self.assertEqual(result["residual_review"]["by_reason"],{"upstream_still_affected":1})
+        self.assertEqual(result["after_os_occurrences"],1)
+        self.assertEqual(result["vendor_verification"]["vendor_supported_still_reported_occurrences"],0)
         candidate["sha256"] = "d"*64
         self.assertEqual(v.attach(r, o, e)["rows"][0]["vendor_verification"]["status"], "unverified")
 
