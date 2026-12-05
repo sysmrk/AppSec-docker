@@ -250,8 +250,8 @@ def assess(original, final, lookup, expected_hash):
             "db_fixed_original_occurrences": sum(p["fixed_by_db"] for p in package_rows),
             "db_vulnerable_original_occurrences": sum(p["db_vulnerable_match"] + p["db_match_no_known_fix"] for p in package_rows),
             "db_unknown_original_occurrences": sum(p["db_unknown"] + p["db_no_match_without_upgrade"] for p in package_rows),
-            "original_image_id": original["Metadata"]["ImageID"],
-            "candidate_image_id": final["Metadata"]["ImageID"],
+            "original_image_id": original["_appsec"]["image_id"],
+            "candidate_image_id": final["_appsec"]["image_id"],
             "before_os_occurrences": sum(map(len, af.values())),
             "after_os_occurrences": sum(map(len, bf.values())),
             "assessment_counts": dict(Counter(r["assessment"] for r in rows)),
@@ -293,7 +293,7 @@ def native_inventory(image):
 
 def verify_inventory(report):
     _, t = target(report)
-    native = native_inventory(report["Metadata"]["ImageID"])
+    native = native_inventory(report["_appsec"]["image_id"])
     scanner = vendor.package_index(t)
     if native != scanner:
         raise ValueError("Native dpkg source/binary identity differs from Trivy inventory")
