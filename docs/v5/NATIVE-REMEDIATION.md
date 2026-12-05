@@ -213,3 +213,46 @@ Its execution result must be checked before interpreting the branch as
 validated. This is not a certification of the user's WSL host, package
 mirrors, or the end-to-end UI patch route. CI uses public test images and
 feeds on the isolated hosted runner, not the user's domestic network.
+
+## Comprehensive package-version pilot
+
+For V5 only, every discovered eligible signed Backports source/version option
+is considered, irrespective of finding severity, FixedVersion availability,
+or absence of an immediate reduction in scanner counts. Once a compatible
+version of a source group is retained, its older alternatives are skipped.
+The old trial-count cap and version-only flag do not restrict V5. Exact
+signed dependency closures are enabled in V5 local mode, including necessary
+new dependencies within existing closure limits. A newer version is not
+retained if compatibility, integrity, exact inventory, or the configured
+scanner regression gates fail. No removals, downgrades or registry publication
+are permitted.
+
+The existing repository catalog is limited to the approved selected mirror,
+Debian 12/13 stable, updates, security and Backports, two Backports version
+ranks and bounded inventory/closure discovery. An unavailable or incompatible
+version must remain visible as an unresolved package; these bounds mean
+this is not an exhaustive search of all versions on all repositories.
+
+The direct DB section now reports every initially vulnerable Debian binary,
+its actual before/after versions, newer versions discovered by suite,
+trial outcome and per-package counts. It distinguishes:
+
+- `no_match`: exact covered same-release advisory has a fixed threshold
+  met by the installed source version.
+- `vulnerable_match`: a covered same-release threshold is not met.
+- `match_no_known_fix`: the matching same-release advisory has no usable
+  fixed threshold. This remains a match, not a fix.
+- `unknown`: missing/inconsistent identity, package bucket coverage or
+  advisory record. Never count this as fixed.
+
+`fixed_by_db` credits an original finding only when its original applicable
+threshold was not met and the actual upgraded source/binary version now
+meets the applicable threshold. The raw scanner findings and independent
+vendor metrics are retained unchanged. A string search for an installed
+version is not the Trivy DB applicability algorithm. Scanner disagreements
+remain visible; the direct DB metric is not a runtime exploitability verdict.
+
+The launcher now prefers explicitly saved V4/V5 pilot flags over inherited
+shell variables when V5 is enabled in .env, and verifies that the worker
+actually uses the selected scanner mode. The independent Compose overlay is
+opt-in; stale inherited Grype settings must not affect a Trivy-only test.
