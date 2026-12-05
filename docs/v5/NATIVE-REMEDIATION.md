@@ -319,3 +319,27 @@ the real Trivy DB/NGINX native inventory contract passed. The full general
 validate workflow passed on de208e9720dea7227a7b5f9929ef9e0f1cab9fd5.
 These results do not certify later multi-mirror changes or an actual
 comprehensive patch on the operator's WSL host.
+
+
+### Operator-managed APT egress bridge
+
+The temporary Debian APT repository probe, signed binary discovery and native
+archive download containers accept an existing Docker bridge selected by
+`APPSEC_PACKAGE_NETWORK` in the fleet Compose overlay. The default is
+`bridge`. Custom networks must be non-internal bridges; host/none networking
+is refused. No automatic changes are made to daemon configuration, existing
+networks or MTU. Offline inventory and image builds retain network isolation.
+
+On the observed WSL host, eth0 MTU was 1396; Docker bridge MTU 1500 and a
+test bridge at 1400 failed HTTPS, while a bridge at 1300 succeeded with
+certificate verification enabled. This is host-specific, not a universal MTU.
+
+```sh
+docker network create --driver bridge --opt com.docker.network.driver.mtu=1300 appsec-package-net
+```
+
+Set `APPSEC_PACKAGE_NETWORK=appsec-package-net` in .env and recreate the
+worker using the launcher. An existing tested bridge can be reused instead.
+The exact APT socket-wait error observed in this incident is now classified
+as transport failure; signature/certificate/hash errors remain fail-closed.
+Other package-manager adapters are not covered by this new bridge setting.
