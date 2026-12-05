@@ -381,9 +381,15 @@ def incremental_updates(plan,updates):
         if before is None:
             if not dependency_trial.enabled() or any(k.split(":")[0]==name.split(":")[0] for k in plan.get("inventory",{})):
                 raise ValueError("New dependency not authorized")
-        elif not vendor.ge(row["after"],before) or vendor.ge(before,row["after"]):
+        elif not vendor.ge(row["after"],before):
+            raise ValueError("Candidate would downgrade accepted version")
+        elif vendor.ge(before,row["after"]):
+            if comprehensive_v5() and previous is not None and row["after"]==before:
+                continue
             raise ValueError("Candidate does not advance accepted version")
         result[name]={"before":before,"after":row["after"]}
+    if not result:
+        raise ValueError("Candidate has no newer version than accepted baseline")
     return result
 
 
@@ -410,6 +416,8 @@ def cumulative_archive_pins(plan,stable,chosen):
             raise ValueError("Accepted baseline archive identity mismatch")
         if name not in chosen["updates"]:
             pins[name]=digest
+        elif chosen["updates"][name]["after"]==plan["updates"][name]["after"] and pins[name]!=digest:
+            raise ValueError("Same-version archive content differs across mirrors")
     return pins
 
 
@@ -436,7 +444,7 @@ def _attempt_one(plan,report,stable,chosen):
         # independently matched signed index record. Preserve its evidence level.
         if stable:
             for name,old in stable["package_provenance"].items():
-                if name in chosen["updates"]:
+                if name in incremental:
                     continue
                 row=trial["package_provenance"][name]
                 row["approved_index_digest_matched"]=old.get("approved_index_digest_matched",False)
@@ -449,6 +457,8 @@ def _attempt_one(plan,report,stable,chosen):
         # same-release + backports index set. This does not identify a specific
         # suite or prove that a newer-suite advisory applies to the binary.
         for name,digest in chosen["archive_hashes"].items():
+            if name not in incremental:
+                continue
             row=trial["package_provenance"].get(name)
             if (row and row.get("approved_index_digest_matched") is True
                     and row.get("archive_sha256")==digest):
