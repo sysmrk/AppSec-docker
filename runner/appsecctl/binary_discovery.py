@@ -546,7 +546,12 @@ def discover_all(image,report,plan):
                 status="transport_or_discovery_timeout"
             checks.append({"mirror":mirror,"status":status,"message":safe_message(exc,"patch_build")})
             continue
-        checks.append({"mirror":mirror,"status":catalog["status"],
+        checked_status=catalog["status"]
+        if checked_status=="completed" and (
+                (catalog.get("official_repository_catalog") or {}).get("status","completed")!="completed"
+                or any(r.get("status")!="completed" for r in catalog.get("alternative_catalogs") or [])):
+            checked_status="partial"
+        checks.append({"mirror":mirror,"status":checked_status,
                        "candidate_count":catalog.get("candidate_count"),
                        "version_round_count":catalog.get("version_round_count")})
         catalogs.append(catalog)
