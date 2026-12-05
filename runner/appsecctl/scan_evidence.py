@@ -199,8 +199,10 @@ def validate_pair(original: dict, patched: dict) -> None:
             or not a.get("image_id") or not b.get("image_id")
             or a["image_id"] == b["image_id"] or not a.get("scope") or a["scope"] != b.get("scope")):
         raise RuntimeError("SCAN_EVIDENCE_INVALID: Before/after scans are not independently verified and comparable")
+    from . import severity_scope
     for scan, evidence in ((original, a), (patched, b)):
         validate_report(scan["raw_report"], evidence["image_id"])
+        severity_scope.validate(scan["raw_report"])
 
 
 
