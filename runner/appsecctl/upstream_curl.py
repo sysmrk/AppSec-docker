@@ -78,7 +78,7 @@ def affected(record,target):
         return True
     return None if not results or None in results else False
 
-def audit(report,feed,original,candidate):
+def audit(report,feed,original,candidate,*,focused=False):
     old,new=version(original),version(candidate)
     if new<=old:
         raise ValueError("Candidate upstream release must be newer")
@@ -128,6 +128,11 @@ def audit(report,feed,original,candidate):
                 "url":"https://curl.se/docs/"+ident+".html"}
     result=[{**r,"upstream":compare(r["id"])} for r in rows]
     original_ids={r["id"] for r in rows}
+    if focused:
+        # Original Trivy HIGH/CRITICAL IDs stay in scope even when vendor
+        # severity differs; additional upstream advisories require vendor HIGH/CRITICAL.
+        records={ident:items for ident,items in records.items()
+                 if ident in original_ids or any(str((item.get("database_specific") or {}).get("severity") or "").upper() in ("HIGH","CRITICAL") for item in items)}
     new_leads=[]
     unknown_leads=[]
     candidate_affected=[]
