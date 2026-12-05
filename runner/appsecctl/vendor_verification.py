@@ -96,7 +96,7 @@ def upstream_lead(row, archive, catalog, release):
     return matches[0] if matches and all(x == matches[0] for x in matches) else None
 
 
-def residual_reason(row, evidence, captured, trusted_tracker):
+def residual_reason(row, evidence, captured):
     """Explain every final occurrence without inferring a fix from a version jump."""
     before, after = row.get("before_identity"), row.get("after_identity")
     if row.get("assessment") == "identity_or_coverage_unknown" or not after:
@@ -202,7 +202,7 @@ def attach(review, original, execution):
                     evidence.update(status="upstream_fix_lead", reason="Upstream range excludes exact candidate source version; distribution patch content remains unverified",
                                     upstream=upstream)
         rows.append({**row, "vendor_verification": evidence,
-                     "residual_reason": residual_reason(row,evidence,captured,trusted_tracker) if row.get("after_occurrences") else None})
+                     "residual_reason": residual_reason(row,evidence,captured) if row.get("after_occurrences") else None})
     supported = [r for r in rows if r["vendor_verification"]["status"] == "vendor_supported_fix"]
     # Only initial occurrences may receive remediation credit. A higher
     # final multiplicity remains in the raw residual count.
