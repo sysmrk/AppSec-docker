@@ -987,6 +987,12 @@
           showMetrics(box,[["Initial Debian findings",direct.before_os_occurrences],
             ["Final Trivy Debian findings",direct.after_os_occurrences],
             ["Still reported after upgrade",direct.still_reported_after_binary_upgrade_occurrences]]);
+          if(Array.isArray(direct.package_version_review)){
+            showMetrics(box,[["Fixed by direct DB",direct.db_fixed_original_occurrences],
+              ["Still matches initial advisories",direct.db_vulnerable_original_occurrences],
+              ["Unresolved initial findings",direct.db_unknown_original_occurrences]]);
+            box.appendChild(node("p","info-note","Direct DB applicability counts cover all initially vulnerable Debian packages and all severities. Package versions, rejected trials and unmatched evidence are in the HTML report. Raw final scanner findings are separate."));
+          }
           const v=direct.vendor_verification;
           if(v?.status==="observed"){
             showMetrics(box,[["Vendor-supported still reported",v.vendor_supported_still_reported_occurrences],
