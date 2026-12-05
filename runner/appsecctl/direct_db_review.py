@@ -224,15 +224,20 @@ def assess(original, final, lookup, expected_hash):
     for entry in catalog.get("packages") or []:
         available.setdefault(entry["package"].split(":")[0], []).append(entry)
     attempts = (fleet_plan.get("backport_trial") or {}).get("attempts") or []
+    group_reviews = (fleet_plan.get("backport_trial") or {}).get("candidate_group_review") or []
     for item in package_rows:
         candidates = available.get(item["package"].split(":")[0], [])
         item["newer_versions_by_suite"] = candidates[0].get("newer_versions", {}) if len(candidates) == 1 else {}
         related = [a for a in attempts if item["source_package"] == a.get("source")]
         item["trial_outcomes"] = [{"status": a.get("status"), "reason": a.get("message"),
+                                   "version_rank": a.get("version_rank"),
                                    "blockers": a.get("blockers", [])} for a in related]
+        item["candidate_group_review"] = [g for g in group_reviews if g.get("source")==item["source_package"]]
         if item["version_change"] == "upgraded":
             item["upgrade_status"] = "installed_newer_version"
-        elif catalog.get("status") != "completed" or len(candidates) != 1:
+        elif (catalog.get("status") != "completed" or len(candidates) != 1
+              or not candidates[0].get("repository_identity_observed",
+                                       any((candidates[0].get("available_versions") or {}).values()))):
             item["upgrade_status"] = "repository_coverage_unknown"
         elif not candidates[0].get("has_newer_version"):
             item["upgrade_status"] = "no_newer_version_in_checked_repositories"
