@@ -241,7 +241,10 @@ def package_network():
     return name
 
 
-def availability(image, mirror):
+def availability(image, mirror, *, targets=None):
+    if targets is not None and (not targets or len(targets)>2000 or len(set(targets))!=len(targets)
+            or any(not PKG.fullmatch(p) for p in targets)):
+        raise ValueError("Invalid targeted APT package selection")
     package_mirrors.require_debian(mirror)
     inspect(image)
     main, security=MIRRORS[mirror]
@@ -259,7 +262,16 @@ mkdir -p /tmp/appsec-apt-empty
 printf 'deb [signed-by=%s] %s %s main\ndeb [signed-by=%s] %s %s-updates main\ndeb [signed-by=%s] %s %s-security main\n' "$key" "$1" "$VERSION_CODENAME" "$key" "$1" "$VERSION_CODENAME" "$key" "$2" "$VERSION_CODENAME" > /tmp/appsec-apt.list
 rm -rf /var/lib/apt/lists/*
 apt-get -o Dir::Etc::sourcelist=/tmp/appsec-apt.list -o Dir::Etc::sourceparts=/tmp/appsec-apt-empty -o Acquire::https::AllowRedirect=false -o Acquire::http::AllowRedirect=false -o APT::Get::AllowUnauthenticated=false -o APT::Update::Error-Mode=any -o Acquire::Retries=1 -o Acquire::https::Timeout=30 -o Acquire::Check-Valid-Until=true -o Acquire::AllowInsecureRepositories=false -o Acquire::https::Verify-Peer=true -o Acquire::https::Verify-Host=true update >&2
-apt-get -o Dir::Etc::sourcelist=/tmp/appsec-apt.list -o Dir::Etc::sourceparts=/tmp/appsec-apt-empty -s dist-upgrade
+shift 2
+if test "$#" -eq 0; then
+    apt-get -o Dir::Etc::sourcelist=/tmp/appsec-apt.list -o Dir::Etc::sourceparts=/tmp/appsec-apt-empty -s dist-upgrade
+else
+    # The indexes have already been authenticated. A solver failure is not
+    # a mirror trust failure; allow exact source-group discovery to continue.
+    if ! apt-get -o Dir::Etc::sourcelist=/tmp/appsec-apt.list -o Dir::Etc::sourceparts=/tmp/appsec-apt-empty -s --only-upgrade --no-install-recommends install "$@" 2>&1; then
+        echo '@@TARGET_SOLVER_BLOCKED'
+    fi
+fi
 '''
     # apt may need to drop privileges to _apt. Use ordinary Docker default
     # capabilities only for this explicit networked metadata probe.
@@ -268,11 +280,15 @@ apt-get -o Dir::Etc::sourcelist=/tmp/appsec-apt.list -o Dir::Etc::sourceparts=/t
     try:
         out=run(["docker","run","--rm","--pull=never","--name",name,"--network",package_network(),"--user","0:0",
                  "--security-opt","no-new-privileges:true","--pids-limit","128",
-                 "--memory","1g","--entrypoint","/bin/sh",image,"-ec",script,"lab",main,security],300)
+                 "--memory","1g","--entrypoint","/bin/sh",image,"-ec",script,"lab",main,security,*(targets or [])],300)
     except (subprocess.TimeoutExpired,KeyboardInterrupt):
         subprocess.run(["docker","rm","-f",name],check=False,timeout=30,stdout=subprocess.DEVNULL)
         raise
     summary = re.findall(r"^(\d+) upgraded, (\d+) newly installed, (\d+) to remove and (\d+) not upgraded\.$",out,re.M)
+    if targets is not None and "@@TARGET_SOLVER_BLOCKED" in out.splitlines():
+        return {"schema":"appsec.apt-availability/v1","status":"repository_checked","image_id":image,
+                "mirror":mirror,"simulation":out,"counts":None,"target_solver_blocked":True,
+                "installed_or_upgraded":False,"publication_authorized":False}
     if len(summary) != 1:
         raise ValueError("APT simulation summary missing")
     return {"schema":"appsec.apt-availability/v1","status":"repository_checked",
