@@ -149,6 +149,9 @@ def patch_eligibility(scan: dict | None) -> dict:
     native = (os.getenv("APPSEC_V5_NATIVE_TEST", "false").strip().lower() == "true"
               and os.getenv("APPSEC_V4_FLEET_TEST", "false").strip().lower() == "true")
     info = (report.get("Metadata") or {}).get("OS") or {}
+    if severity_scope.focused(report) and (info.get("Family")!="debian" or str(info.get("Name","")).split(".")[0] not in ("12","13")):
+        return {**result,**counts,"eligible":False,"code":"NO_FIXABLE_OS",
+                "message":"HIGH/CRITICAL scan supported; focused native remediation for this distribution is not yet available."}
     if severity_scope.focused(report) and not (counts["os_fixable"]+counts["os_no_known_fix"]):
         return {**result,**counts,"eligible":False,"code":"NO_FIXABLE_OS",
                 "message":"No HIGH/CRITICAL OS findings; package remediation is not required in this scope."}
