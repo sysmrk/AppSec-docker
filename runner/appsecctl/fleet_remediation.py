@@ -182,7 +182,7 @@ def patch(scan_id):
     _record_plan(scan_id,summary)
     from . import binary_discovery
     try:
-        summary["binary_discovery"]=binary_discovery.discover(image,report,plan)
+        summary["binary_discovery"]=binary_discovery.discover_all(image,report,plan)
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         from .workflow_control import StopRequested
         if isinstance(exc,StopRequested):
