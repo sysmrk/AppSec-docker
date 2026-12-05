@@ -437,7 +437,7 @@ def parse_version_rounds(output,inventory,findings):
     return primary
 
 
-def curl_range_review(result,findings,image):
+def curl_range_review(result,findings,image,*,focused=False):
     rows=[c for c in result["candidates"] if c.get("status")=="signed_binary_found" and c.get("source_package")=="curl"]
     if not rows:
         return
@@ -451,7 +451,7 @@ def curl_range_review(result,findings,image):
         a,b=(re.fullmatch(r"(\d+\.\d+\.\d+)-[A-Za-z0-9.+~]+",next(iter(x))) for x in (old,new))
         if not a or not b:
             raise ValueError("unsupported")
-        review=upstream_curl.audit({"schema":"appsec.fix-research/v1","image_id":image,"findings":findings},feed,a[1],b[1])
+        review=upstream_curl.audit({"schema":"appsec.fix-research/v1","image_id":image,"findings":findings},feed,a[1],b[1],focused=focused)
         result["curl_upstream_review"]={"status":"completed","snapshot_sha256":hashlib.sha256(data).hexdigest(),
             "original_upstream":a[1],"candidate_upstream":b[1],
             "finding_breakdown":review["finding_breakdown"],"full_feed_review":review["full_feed_review"],
@@ -494,7 +494,11 @@ def discover(image,report,plan):
             catalog.update(mirror=mirror,suite=release+"-backports",repository=main,
                            vendor_snapshot_sha256=evidence.get("snapshot_sha256"),
                            message="Read-only official Backports review; FixedVersion is not a trial prerequisite.")
-            curl_range_review(catalog,findings,image)
+            from . import severity_scope
+            if severity_scope.focused(report):
+                curl_range_review(catalog,findings,image,focused=True)
+            else:
+                curl_range_review(catalog,findings,image)
         job_watch.emit("binary_candidates",result["candidate_count"])
         return result
     finally:
