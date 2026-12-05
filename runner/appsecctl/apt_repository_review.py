@@ -20,7 +20,8 @@ def transport_error(stderr):
     errors=[line for line in lower.splitlines() if line.startswith("e:")]
     failed=[line for line in errors if "failed to fetch" in line]
     allowed=("connection timed out","connection refused","temporary failure resolving",
-             "could not resolve","network is unreachable","could not connect")
+             "could not resolve","network is unreachable","could not connect",
+             "could not wait for server fd - select (11: resource temporarily unavailable)")
     return bool(failed) and all(any(x in line for x in allowed) for line in failed) and all(
         "failed to fetch" in line or "some index files failed to download" in line for line in errors)
 
