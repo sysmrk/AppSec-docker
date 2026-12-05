@@ -252,6 +252,10 @@
     const features = await request("/api/ui/capabilities");
     state.patchEnabled = Boolean(features.patch_enabled);
     state.nativeV5 = Boolean(features.native_v5);
+    for (const id of ["policy-medium", "policy-unknown"]) {
+      const field = $(id);
+      if (field) field.parentElement.hidden = state.nativeV5 && Boolean(features.fleet_local_only);
+    }
     const push=$("auto-push");
     push.disabled=Boolean(features.fleet_local_only || features.second_approver);
     if(push.disabled) {
