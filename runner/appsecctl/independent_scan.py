@@ -192,7 +192,7 @@ def findings(report):
 def compare(a,b):
     if not a or not b or a.get("status")!="completed" or b.get("status")!="completed":
         return {"status":"unavailable","message":"Both independent scans must complete"}
-    if any(a.get(k)!=b.get(k) for k in ("syft_image_id","grype_image_id","db_files_sha256")):
+    if any(a.get(k)!=b.get(k) for k in ("syft_image_id","grype_image_id","db_files_sha256","severity_scope")):
         return {"status":"not_comparable","message":"Independent scanner or database content changed"}
     if a.get("image_id")==b.get("image_id"):
         return {"status":"not_comparable","message":"Distinct image identities required"}
@@ -274,7 +274,17 @@ def scan(image,report):
         result=scanner(grype,["sbom:/input/sbom.json","-o","json"],mapped,str(db_host),env)
         if db_manifest(cache)!=hashes or digest_file(work/"sbom.json")!=digest_bytes(payload):
             raise ValueError("Independent database or SBOM changed")
+        # Grype has no equivalent scan-output severity selector. Keep only
+        # in-scope matches in persisted artifacts and comparison statistics.
+        from . import severity_scope
+        focused=severity_scope.focused(report)
+        if focused:
+            if not isinstance(result.get("matches"),list) or result.get("ignoredMatches"):
+                raise ValueError("Invalid independent scanner output")
+            result={**result,"matches":[m for m in result["matches"]
+                if str(m["vulnerability"].get("severity") or "").upper() in severity_scope.LEVELS]}
         summary=findings(result)
+        summary["severity_scope"]="critical_high" if focused else "all_severities"
         old={v["VulnerabilityID"] for t in report["Results"] for v in t.get("Vulnerabilities") or []}
         new={r["id"] for r in summary["occurrences"]}
         summary.update(status="completed",image_id=image,syft_image_id=syft,grype_image_id=grype,
