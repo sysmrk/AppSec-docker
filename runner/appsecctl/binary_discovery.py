@@ -481,7 +481,7 @@ def discover(image,report,plan):
     name="appsec-binary-probe-"+uuid4().hex
     job_watch.emit("binary_discovery")
     try:
-        output=apt.run(["docker","run","--rm","--name",name,"--pull=never","--user","0:0",
+        output=apt.run(["docker","run","--rm","--name",name,"--pull=never","--network",apt.package_network(),"--user","0:0",
              "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
              "--entrypoint","/bin/sh",image,"-ec",probe_script(),"probe",main,security,release,*version_targets.ordered_inventory(inventory,selected)],1800 if comprehensive_enabled() else 420)
         evidence=(report.get("_appsec") or {}).get("fix_discovery") or {}
