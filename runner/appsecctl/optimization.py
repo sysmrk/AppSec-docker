@@ -238,18 +238,20 @@ def offline_compare(images, scanner_ref):
             apt.run(["docker","image","save","--platform",platform,"--output",str(archive),image],600)
             proof=scan_evidence.archive_identity(archive,image,info)
             rel="/work/"+name+"/scan-"+str(index)
+            from . import severity_scope
             cmd=["docker","run","--rm","--pull=never","--network","none","--cap-drop","ALL",
                  "--security-opt","no-new-privileges:true","--user","0:0","-v",volume+":/work",
                  scanner,"image","--input",rel+"/image.tar","--cache-dir",rel+"/cache",
-                 "--scanners","vuln","--pkg-types","os,library","--list-all-pkgs","--ignore-unfixed=false",
+                 "--scanners","vuln","--pkg-types","os,library","--list-all-pkgs",*severity_scope.scanner_args(),"--ignore-unfixed=false",
                  "--ignorefile","/dev/null","--skip-db-update","--skip-java-db-update","--offline-scan",
                  "--format","json","--output",rel+"/report.json"]
             # Same existing managed scanner timeout cleanup.
             from .cli import run_trivy_command
             run_trivy_command(cmd,"optimization-rescan",900)
             raw=json.loads((tmp/"report.json").read_text())
-            raw["_appsec"]={"verified":False,"scope":audit.SCOPE,"image_id":image,"scanner_image":scanner,"archive_identity":proof}
+            raw["_appsec"]={"verified":False,"scope":severity_scope.scope(),"image_id":image,"scanner_image":scanner,"archive_identity":proof}
             scan_evidence.validate_report(raw,image)
+            severity_scope.validate(raw)
             if manifest(working)!=hashes or manifest(frozen)!=hashes:
                 raise ValueError("Scanner DB changed")
             raw["_appsec"]["verified"]=True
