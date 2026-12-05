@@ -46,6 +46,25 @@ def main():
             raise RuntimeError("Reader changed the frozen database")
         print("PASS real DB contract:", image, scanner, "Debian", release,
               inventory["package_identities"], "package identities;", len(data["records"]), "raw advisory records")
+        # Run the real scanner with the new V5 severity selector against the
+        # exact same image and frozen database; full native inventory must remain.
+        from unittest.mock import patch
+        from appsecctl import severity_scope
+        with patch.dict("os.environ",{"APPSEC_V5_NATIVE_TEST":"true","APPSEC_V4_FLEET_TEST":"true"}):
+            focused=benchmark.scan_one(args.image,image,scanner,frozen,hashes,output,"focused",900)["raw_report"]
+        severity_scope.validate(focused)
+        if not severity_scope.focused(focused):
+            raise RuntimeError("Focused scan scope not recorded")
+        if review.verify_inventory(focused)!=inventory:
+            raise RuntimeError("Focused scanner lost package inventory")
+        from collections import Counter
+        def findings(raw):
+            return Counter((t["Class"],t["Type"],v["PkgName"],v["VulnerabilityID"],v["InstalledVersion"],v["Severity"])
+                for t in raw["Results"] for v in t.get("Vulnerabilities") or []
+                if severity_scope.includes(v))
+        if findings(report)!=findings(focused):
+            raise RuntimeError("Focused real Trivy report does not match HIGH/CRITICAL subset")
+        print("PASS focused real Trivy scan: ",sum(findings(focused).values()),"HIGH/CRITICAL findings; full inventory retained")
 
 
 if __name__ == "__main__":
