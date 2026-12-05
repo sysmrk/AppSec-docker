@@ -140,6 +140,11 @@ def patch(scan_id):
         if eligibility["code"]=="SCAN_EVIDENCE_INVALID":
             raise RuntimeError("SCAN_EVIDENCE_INVALID: Verified original scan required")
         report=scan["raw_report"]
+        from . import severity_scope
+        if severity_scope.enabled() and not severity_scope.focused(report):
+            raise RuntimeError("SCAN_EVIDENCE_INVALID: Start a new HIGH/CRITICAL scan; historical all-severity scan cannot be patched in V5")
+        if severity_scope.focused(report) and not eligibility["eligible"] and eligibility["code"]=="NO_FIXABLE_OS":
+            raise scan_evidence.NoFixableOS("No HIGH/CRITICAL OS findings in scope")
         image=report["_appsec"]["image_id"]
         source=scan["image_ref"]
         if scan_evidence.local_image_id(source)!=image:
@@ -151,6 +156,8 @@ def patch(scan_id):
             db.attach_scan_to_pipeline(conn,scan_id,pipeline_id)
         pipeline_id=str(pipeline_id)
     if not supports(report):
+        if severity_scope.focused(report):
+            raise scan_evidence.NoFixableOS("Focused native package remediation currently supports Debian 12/13; broad upgrades disabled for other distributions")
         from . import native_apk, native_ubuntu, native_rpm
         if native_apk.supports(report):
             return _patch_other(scan_id,pipeline_id,source,image,report,native_apk,"fleet_native_apk")
@@ -174,7 +181,9 @@ def patch(scan_id):
         raise
     summary={"status":"planned" if plan["updates"] else "no_updates","mirror":plan["mirror"],
              "updates":plan["updates"],"installed_package_count":len(plan["inventory"]),
-             "plan_sha256":plan["plan_sha256"],"message":"All installed packages checked using stable, updates and security repositories. Optional local Backports trial evaluated separately; no removals."}
+             "plan_sha256":plan["plan_sha256"],"message":("HIGH/CRITICAL package roots and required dependencies only; stable, updates, security and Backports; no removals." if severity_scope.focused(report) else "All installed packages checked using stable, updates and security repositories. Optional local Backports trial evaluated separately; no removals.")}
+    if severity_scope.focused(report):
+        summary.update(selection_scope=plan.get("selection_scope"),target_packages=plan.get("target_packages",[]))
     if plan.get("bulk_upgrade_status"):
         summary["bulk_upgrade_status"]=plan["bulk_upgrade_status"]
         summary["message"]="Bulk transaction blocked by preservation policy; individual exact signed version trials will continue."
