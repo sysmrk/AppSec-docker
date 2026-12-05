@@ -217,6 +217,29 @@ def assess(original, final, lookup, expected_hash):
                   "unknown": "db_unknown"}[row["direct_db_match"]])
         item[field] += n
     package_rows = [p for p in per_package.values() if p["initial_occurrences"]]
+    fleet_plan = (original.get("_appsec") or {}).get("fleet_plan") or {}
+    discovery = fleet_plan.get("binary_discovery") or {}
+    catalog = discovery.get("official_repository_catalog") or {}
+    available = {}
+    for entry in catalog.get("packages") or []:
+        available.setdefault(entry["package"].split(":")[0], []).append(entry)
+    attempts = (fleet_plan.get("backport_trial") or {}).get("attempts") or []
+    for item in package_rows:
+        candidates = available.get(item["package"].split(":")[0], [])
+        item["newer_versions_by_suite"] = candidates[0].get("newer_versions", {}) if len(candidates) == 1 else {}
+        related = [a for a in attempts if item["source_package"] == a.get("source")]
+        item["trial_outcomes"] = [{"status": a.get("status"), "reason": a.get("message"),
+                                   "blockers": a.get("blockers", [])} for a in related]
+        if item["version_change"] == "upgraded":
+            item["upgrade_status"] = "installed_newer_version"
+        elif catalog.get("status") != "completed" or len(candidates) != 1:
+            item["upgrade_status"] = "repository_coverage_unknown"
+        elif not candidates[0].get("has_newer_version"):
+            item["upgrade_status"] = "no_newer_version_in_checked_repositories"
+        elif related:
+            item["upgrade_status"] = "newer_version_trial_not_retained"
+        else:
+            item["upgrade_status"] = "newer_version_not_installed_review_required"
     return {"schema": "appsec.direct-db-review/v1", "db_sha256": expected_hash,
             "package_version_review": package_rows,
             "db_fixed_original_occurrences": sum(p["fixed_by_db"] for p in package_rows),
