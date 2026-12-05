@@ -23,8 +23,14 @@ def trial_limit():
 LOCAL_RETAINED = ("selected_local_candidate","selected_local_version_only")
 
 
+def comprehensive_v5():
+    return (os.getenv("APPSEC_V5_NATIVE_TEST","false").strip().lower()=="true"
+            and os.getenv("APPSEC_V4_FLEET_TEST","false").strip().lower()=="true")
+
+
 def version_only_enabled():
-    return os.getenv("APPSEC_V4_BACKPORT_VERSION_ONLY","false").lower()=="true"
+    # V5 tests compatible upgrades even if Trivy reports no reduction.
+    return comprehensive_v5() or os.getenv("APPSEC_V4_BACKPORT_VERSION_ONLY","false").lower()=="true"
 
 
 def v5_trivy_only():
@@ -228,12 +234,15 @@ def cleanup(candidate):
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 def attempt(plan,report,catalog,stable,authorized):
-    if not enabled():
+    if not enabled() and not comprehensive_v5():
         return stable,{"status":"disabled"}
     if not independent_scan.enabled() and not v5_trivy_only():
         return stable,{"status":"blocked","message":"Independent scanning required"}
-    limit=trial_limit()
     ranked=ranked_candidates(plan,catalog)
+    # No fixed count budget may silently skip eligible V5 source groups.
+    # The catalog has explicit resource bounds; every discovered compatible
+    # option is attempted unless its source group is already accepted.
+    limit=len(ranked) if comprehensive_v5() else trial_limit()
     if not ranked or plan["mirror"] not in authorized:
         return stable,{"status":"not_attempted","message":"No eligible signed source group or approved mirror"}
     attempts=[]
@@ -270,6 +279,8 @@ def attempt(plan,report,catalog,stable,authorized):
                 cleanup(previous)
         eligible_sources={c["source"] for c in ranked}
         summary={"attempts":attempts,"eligible_groups":len(eligible_sources),"trial_limit":limit,
+                 "strategy":"all_eligible_version_options" if comprehensive_v5() else "bounded_legacy_trials",
+                 "unattempted_sources":sorted(eligible_sources-attempted_sources),
                  "eligible_version_options":len(ranked),"skipped_alternatives":skipped_alternatives,
                  "accepted_groups":accepted_groups,"accepted_group_count":len(accepted_groups),
                  "version_only_groups":version_only_groups,
