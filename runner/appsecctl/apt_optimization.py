@@ -227,6 +227,20 @@ def build(plan, report, approved):
 
 
 
+def package_network():
+    """Operator-managed bridge for temporary repository access only."""
+    name=os.getenv("APPSEC_PACKAGE_NETWORK","bridge").strip()
+    if name=="bridge":
+        return name
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}",name) or name in ("host","none","default"):
+        raise ValueError("APPSEC_PACKAGE_NETWORK must name an approved Docker bridge")
+    rows=json.loads(run(["docker","network","inspect",name],30))
+    if (len(rows)!=1 or rows[0].get("Name")!=name
+            or rows[0].get("Driver")!="bridge" or rows[0].get("Internal") is not False):
+        raise ValueError("APPSEC_PACKAGE_NETWORK must be an existing non-internal Docker bridge")
+    return name
+
+
 def availability(image, mirror):
     package_mirrors.require_debian(mirror)
     inspect(image)
@@ -252,7 +266,7 @@ apt-get -o Dir::Etc::sourcelist=/tmp/appsec-apt.list -o Dir::Etc::sourceparts=/t
     progress("apt_probe")
     name="appsec-apt-probe-"+uuid4().hex
     try:
-        out=run(["docker","run","--rm","--pull=never","--name",name,"--user","0:0",
+        out=run(["docker","run","--rm","--pull=never","--name",name,"--network",package_network(),"--user","0:0",
                  "--security-opt","no-new-privileges:true","--pids-limit","128",
                  "--memory","1g","--entrypoint","/bin/sh",image,"-ec",script,"lab",main,security],300)
     except (subprocess.TimeoutExpired,KeyboardInterrupt):
