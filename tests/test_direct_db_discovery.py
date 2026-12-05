@@ -1,0 +1,68 @@
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from appsecctl import apt_repository_review as mirrors
+from appsecctl import binary_discovery as binary
+from appsecctl import backport_trial as trial
+
+FLAGS={"APPSEC_V5_NATIVE_TEST":"true","APPSEC_V4_FLEET_TEST":"true","APPSEC_PACKAGE_REGION":"iran"}
+
+
+class ComprehensiveDiscoveryTests(unittest.TestCase):
+    def test_contiguous_version_rounds_not_limited_to_two(self):
+        with patch.dict("os.environ", FLAGS):
+            raw="".join("@@VERSIONROUND\t%d\n@@COMPLETE\n" % n for n in range(1,5))
+            result=binary.parse_version_rounds(raw,{},[])
+            self.assertEqual(result["version_round_count"],4)
+            self.assertEqual([x["version_rank"] for x in result["alternative_catalogs"]],[2,3,4])
+            with self.assertRaises(ValueError):
+                binary.parse_version_rounds(raw.replace("@@VERSIONROUND\t3","@@VERSIONROUND\t5"),{},[])
+
+    def test_all_suites_probe_generated(self):
+        with patch.dict("os.environ", FLAGS):
+            script=binary.probe_script()
+            self.assertIn('seq 1 "$max_rank"',script)
+            self.assertIn('sort -u > "$work/versions"',script)
+            self.assertNotIn("for version_rank in 1 2; do",script)
+            subprocess.run(["sh","-n"],input=script,text=True,check=True)
+            self.assertTrue(trial.version_only_enabled())
+
+    def test_later_version_rank_considered(self):
+        catalog={"status":"completed","version_rank":1,"alternative_catalogs":[
+            {"version_rank":2},{"version_rank":3},{"version_rank":4}]}
+        def choices(plan,cat):
+            rank=cat["version_rank"]
+            return [{"source":"curl","version_rank":rank,"severity_rank":0,
+                     "original_advisory_ids":["CVE-2099-1111"],"unique_advisory_leads":0}]
+        with patch.dict("os.environ",FLAGS),patch.object(trial,"_ranked_catalog",side_effect=choices):
+            self.assertEqual([c["version_rank"] for c in trial.ranked_candidates({},catalog)],[1,2,3,4])
+
+    def test_filtered_candidate_reason_visible(self):
+        catalog={"status":"completed","version_rank":1,"candidates":[
+            {"package":"curl","candidate":"2.0","installed_source":"curl","source_version":"2.0",
+             "status":"signed_binary_found","original_advisory_ids":["CVE-2099-1111"]}],
+             "simulations":{"curl":{"status":"dependency_conflict","reason":"Depends: libcurl (= 2.0)"}}}
+        row=trial.candidate_group_review({},catalog,[])[0]
+        self.assertEqual(row["status"],"blocked")
+        self.assertIn("dependency_conflict",row["reasons"])
+
+    def test_redirect_missing_mirror_fallback_keeps_trust(self):
+        arvan=mirrors.apt.MIRRORS["arvan"][0]
+        mobin=mirrors.apt.MIRRORS["mobinhost"][0]
+        redirect=f"E: Failed to fetch {arvan}/dists/trixie/InRelease  301 Moved Permanently\nE: The repository '{arvan} trixie InRelease' is not signed."
+        missing=f"Err:4 {mobin} trixie Release\n404 Not Found\nE: The repository '{mobin} trixie Release' does not have a Release file."
+        with patch.dict("os.environ",FLAGS),patch.object(mirrors.apt,"availability",side_effect=[
+            subprocess.CalledProcessError(100,["docker"],stderr=redirect),
+            subprocess.CalledProcessError(100,["docker"],stderr=missing),
+            {"status":"repository_checked","mirror":"iut"}]) as probe:
+            result=mirrors.availability("image",["arvan","mobinhost","iut"])
+            self.assertEqual(probe.call_count,3)
+            self.assertEqual(result["mirror"],"iut")
+            self.assertEqual(result["attempts"][0]["status"],"index_endpoint_unavailable")
+        self.assertFalse(mirrors.endpoint_unavailable(redirect+"\nE: NO_PUBKEY ABC",mirrors.apt.MIRRORS["arvan"]))
+        self.assertFalse(mirrors.endpoint_unavailable("E: The repository '"+arvan+" trixie InRelease' is not signed.",mirrors.apt.MIRRORS["arvan"]))
+        self.assertFalse(mirrors.endpoint_unavailable(redirect,mirrors.apt.MIRRORS["iut"]))
+
+if __name__=="__main__":
+    unittest.main()
