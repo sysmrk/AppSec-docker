@@ -77,6 +77,35 @@ class ComprehensiveDiscoveryTests(unittest.TestCase):
         self.assertEqual([x["status"] for x in result["mirror_checks"]],
                          ["index_endpoint_unavailable","transport_or_discovery_timeout","completed"])
 
+    def test_cumulative_download_preserves_exact_mirror_origins(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from appsecctl import apt_provenance
+        updates={"curl":{"before":"1","after":"2"},"openssl":{"before":"1","after":"3"}}
+        pins={"curl":"a"*64,"openssl":"b"*64}
+        origins={"curl":"iut","openssl":"iranserver"}
+        def download(image,mirror,group,directory,**kw):
+            self.assertIn("apt-get download",kw["script"])
+            result={}
+            for name in group:
+                filename=name+".deb"
+                (directory/filename).write_bytes(name.encode())
+                result[filename]=pins[name]
+            return result
+        with TemporaryDirectory() as tmp:
+            dest=Path(tmp)/"debs"
+            dest.mkdir()
+            with patch.dict("os.environ",FLAGS),patch.object(trial.job_watch,"checkpoint"),patch.object(trial.native_apt,"download",side_effect=download) as mocked,patch.object(apt_provenance,"archive_manifest") as manifest:
+                hashes=trial.download_pinned_groups("image",updates,dest,release="trixie",
+                      origins=origins,pins=pins,authorized=["iut","iranserver"])
+                self.assertEqual(hashes,{"curl.deb":"a"*64,"openssl.deb":"b"*64})
+                self.assertEqual([x.args[1] for x in mocked.call_args_list],["iut","iranserver"])
+                self.assertEqual(manifest.call_count,2)
+                with self.assertRaisesRegex(RuntimeError,"no longer authorized"):
+                    trial.download_pinned_groups("image",updates,dest,release="trixie",
+                        origins=origins,pins=pins,authorized=["iut"])
+                self.assertEqual(mocked.call_count,2)
+
     def test_filtered_candidate_reason_visible(self):
         catalog={"status":"completed","version_rank":1,"candidates":[
             {"package":"curl","candidate":"2.0","installed_source":"curl","source_version":"2.0",
