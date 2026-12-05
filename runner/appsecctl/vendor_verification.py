@@ -88,9 +88,13 @@ def upstream_lead(row, archive, catalog, release):
                 finding.get("installed_source_version")) != (row["advisory_id"], row["package"], before[0], before[2]):
                 continue
             info = finding.get("upstream") or {}
-            if (info.get("category") == "UPSTREAM_REMEDIATION_LEAD"
-                    and info.get("original_affected") is True
-                    and info.get("candidate_affected") is False):
+            category=info.get("category")
+            pair=(info.get("original_affected"),info.get("candidate_affected"))
+            expected={"UPSTREAM_REMEDIATION_LEAD":(True,False),
+                      "UPSTREAM_BOTH_AFFECTED":(True,True),
+                      "UPSTREAM_NEW_EXPOSURE_LEAD":(False,True),
+                      "UPSTREAM_NEITHER_AFFECTED_REVIEW":(False,False)}
+            if category in expected and pair==expected[category]:
                 matches.append({"feed_sha256": review["snapshot_sha256"], "feed_origin": review.get("feed_origin"),
                                 "upstream_before": old, "upstream_after": new, "advisory": info})
     return matches[0] if matches and all(x == matches[0] for x in matches) else None
@@ -102,7 +106,8 @@ def residual_reason(row, evidence, captured):
     if row.get("assessment") == "identity_or_coverage_unknown" or not after:
         return "identity_or_coverage_unknown"
     if evidence.get("status") in ("vendor_supported_fix", "upstream_fix_lead",
-                                  "vendor_threshold_lead", "conflicting_advisory"):
+                                  "vendor_threshold_lead", "conflicting_advisory",
+                                  "upstream_still_affected", "upstream_regression_lead", "upstream_not_affected_review"):
         return evidence["status"]
     if not row.get("before_occurrences"):
         return "newly_reported"
@@ -199,8 +204,14 @@ def attach(review, original, execution):
             if evidence["status"] == "unverified":
                 upstream = upstream_lead(row, archive, catalog, release)
                 if upstream:
-                    evidence.update(status="upstream_fix_lead", reason="Upstream range excludes exact candidate source version; distribution patch content remains unverified",
-                                    upstream=upstream)
+                    category=upstream["advisory"]["category"]
+                    status,reason={
+                        "UPSTREAM_REMEDIATION_LEAD":("upstream_fix_lead","Upstream range excludes exact candidate source version; distribution patch content remains unverified"),
+                        "UPSTREAM_BOTH_AFFECTED":("upstream_still_affected","Official upstream range includes candidate release; Debian backported fixes and build applicability remain unverified"),
+                        "UPSTREAM_NEW_EXPOSURE_LEAD":("upstream_regression_lead","Upstream range includes candidate but not original release; review distribution patch content"),
+                        "UPSTREAM_NEITHER_AFFECTED_REVIEW":("upstream_not_affected_review","Upstream range excludes both releases; review Debian advisory and build applicability"),
+                    }[category]
+                    evidence.update(status=status,reason=reason,upstream=upstream)
         rows.append({**row, "vendor_verification": evidence,
                      "residual_reason": residual_reason(row,evidence,captured) if row.get("after_occurrences") else None})
     supported = [r for r in rows if r["vendor_verification"]["status"] == "vendor_supported_fix"]
