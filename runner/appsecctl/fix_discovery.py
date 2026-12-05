@@ -89,6 +89,31 @@ def classify(record,release,source_version):
     return "VENDOR_STATUS_UNKNOWN",current,other
 
 
+def scanner_findings(report):
+    """Identity-bound Trivy rows for independent upstream research without Tracker."""
+    iid=(report.get("_appsec") or {}).get("image_id") or (report.get("Metadata") or {}).get("ImageID")
+    scan_evidence.validate_report(report,iid)
+    info=(report.get("Metadata") or {}).get("OS") or {}
+    if info.get("Family")!="debian" or str(info.get("Name","")).split(".")[0] not in RELEASES:
+        raise ValueError("Debian 12/13 only")
+    targets=[t for t in report["Results"] if t.get("Class")=="os-pkgs" and t.get("Type")=="debian"]
+    if len(targets)!=1:
+        raise ValueError("Expected one Debian target")
+    index=package_index(targets[0])
+    rows=[]
+    for v in targets[0].get("Vulnerabilities") or []:
+        name,version,ident=v["PkgName"],v["InstalledVersion"],v["VulnerabilityID"]
+        source=match_source(index,name,version)
+        if not source or not ADVISORY.fullmatch(ident):
+            continue
+        rows.append({"scanner":"trivy","package":name,"id":ident,
+                     "installed_binary_version":version,"source_package":source[0],
+                     "installed_source_version":source[1],"severity":v.get("Severity"),
+                     "scanner_fixed_version":v.get("FixedVersion") or "",
+                     "scanner_status":v.get("Status")})
+    return rows
+
+
 def audit(report,tracker,grype=None):
     iid=(report.get("Metadata") or {}).get("ImageID")
     if not isinstance(iid,str) or not re.fullmatch(r"sha256:[a-f0-9]{64}",iid):
