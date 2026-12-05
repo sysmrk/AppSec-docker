@@ -45,6 +45,30 @@ def targets(report, plan):
     return result, unmatched
 
 
+def scoped_inventory(report,inventory,selected):
+    """Include same-source binary companions for coherent exact transactions."""
+    from . import severity_scope, fix_discovery
+    if not severity_scope.focused(report):
+        return inventory
+    sources=set()
+    indexes=[fix_discovery.package_index(t) for t in report["Results"]
+             if t.get("Class")=="os-pkgs" and t.get("Type")=="debian"]
+    if len(indexes)!=1:
+        raise ValueError("Expected one Debian inventory")
+    index=indexes[0]
+    for name in selected:
+        match=fix_discovery.match_source(index,name,inventory[name]["version"])
+        if not match:
+            raise ValueError("Missing source identity for HIGH/CRITICAL target")
+        sources.add(match[0])
+    out={}
+    for name,row in inventory.items():
+        match=fix_discovery.match_source(index,name,row["version"])
+        if name in selected or (match and match[0] in sources):
+            out[name]=row
+    return out
+
+
 def ordered_inventory(inventory, selected):
     return sorted(inventory, key=lambda n: (
         n not in selected,
