@@ -101,6 +101,7 @@ def analyze(payload: dict, *, benchmark: bool = False) -> dict:
         return result
     result["status"] = "original_verified"
     a = original["raw_report"]
+    result["severity_scope"]="critical_high" if severity_scope.focused(a) else "all_severities"
     if severity_scope.focused(a):
         result["warnings"]=["HIGH/CRITICAL only; out-of-scope severities are not measured. Absence is not proof of remediation."]
     before, _, _ = index(a)
