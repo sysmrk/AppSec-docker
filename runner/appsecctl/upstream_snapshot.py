@@ -49,10 +49,8 @@ def curl_feed():
     with tempfile.NamedTemporaryFile(dir=root,delete=False) as tmp:
         path=Path(tmp.name)
     try:
-        subprocess.run(["curl","--disable","--fail","--silent","--show-error",
-            "--proto","=https","--connect-timeout","10","--max-time","40",
-            "--max-filesize",str(MAX_BYTES),"--output",str(path),URL],
-            check=True,timeout=45,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+        from . import advisory_transport
+        advisory_transport.fetch(URL,path,max_bytes=MAX_BYTES,connect_timeout=10,max_time=40)
         job_watch.checkpoint()
         data,feed=read(path)
         path.replace(dest)
