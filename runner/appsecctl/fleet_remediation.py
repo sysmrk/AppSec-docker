@@ -92,9 +92,8 @@ def snapshot():
         with tempfile.NamedTemporaryFile(dir=root,delete=False) as tmp:
             path=Path(tmp.name)
         try:
-            subprocess.run(["curl","--disable","--fail","--silent","--show-error","--proto","=https",
-                "--connect-timeout","15","--max-time","75","--max-filesize",str(MAX_BYTES),
-                "--output",str(path),URL],check=True,timeout=80,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+            from . import advisory_transport
+            advisory_transport.fetch(URL,path,max_bytes=MAX_BYTES,connect_timeout=15,max_time=75)
             job_watch.checkpoint()
             parsed,digest,modified=_read_snapshot(path,fresh=True)
             path.replace(dest)
