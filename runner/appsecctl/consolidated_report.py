@@ -166,8 +166,13 @@ def fleet_section(original, execution):
     binary_rows="".join("<tr>"+"".join("<td>"+e(x)+"</td>" for x in (c.get("package"),c.get("before"),c.get("candidate"),c.get("source_version"),c.get("sha256"),c.get("dependency_status"),len(c.get("threshold_leads") or []),c.get("security_status")))+"</tr>" for c in binary.get("candidates") or [])
     binary_html=""
     if binary:
-        binary_html=('<h3>Official Backports binary discovery</h3><p>'+e(binary.get("status"))+' · '+e(binary.get("suite"))+' · Candidates: '+e(binary.get("candidate_count"))+' · Automatic selections: '+e(binary.get("automatic_selection_count"))+'</p>'
+        binary_html=('<h3>Official signed package discovery</h3><p>'+e(binary.get("status"))+' · '+e(binary.get("suite"))+' · Candidates: '+e(binary.get("candidate_count"))+' · Automatic selections: '+e(binary.get("automatic_selection_count"))+'</p>'
                      '<p class="muted">'+e(binary.get("message"))+'</p><div class="table-scroll"><table><thead><tr><th>Package</th><th>Installed</th><th>Candidate</th><th>Source version</th><th>Archive SHA256</th><th>Dependency review</th><th>Threshold leads</th><th>Security review</th></tr></thead><tbody>'+binary_rows+'</tbody></table></div>')
+        if binary.get("mirror_checks"):
+            binary_html+='<h3>Approved mirror coverage</h3><p class="muted">Each mirror is independently authenticated. Incomplete coverage is not a no-update conclusion.</p><table><thead><tr><th>Mirror</th><th>Status</th><th>Version rounds</th><th>Detail</th></tr></thead><tbody>'
+            for check in binary["mirror_checks"]:
+                binary_html+='<tr>'+''.join('<td>'+e(check.get(k))+'</td>' for k in ("mirror","status","version_round_count","message"))+'</tr>'
+            binary_html+='</tbody></table>'
         scope=binary.get("version_target_summary") or {}
         if scope:
             binary_html+='<p>Version discovery: '+e(scope.get("matched_vulnerable_binaries"))+' vulnerable binaries matched · '+e(scope.get("binaries_with_no_fixed_version_findings"))+' with findings lacking FixedVersion · '+e(scope.get("matched_binaries_with_signed_candidate"))+' with signed newer candidates · '+e(scope.get("unmatched_finding_occurrences"))+' unmatched occurrences. FixedVersion is not a trial prerequisite.</p>'
@@ -326,12 +331,16 @@ def direct_db_section(original, patched, verified_pair):
             values = [p.get(k) for k in ("package", "before_version", "after_version", "source_version_after", "version_change", "initial_occurrences", "final_scanner_occurrences", "fixed_by_db", "db_vulnerable_match", "db_match_no_known_fix")]
             values.append(p["db_unknown"] + p["db_no_match_without_upgrade"])
             values.append(p.get("upgrade_status"))
-            choices = "; ".join(suite + ": " + ", ".join(versions)
-                                for suite, versions in (p.get("newer_versions_by_suite") or {}).items() if versions)
-            trials = "; ".join(" / ".join(str(x) for x in (t.get("status"), t.get("reason"),
+            choices = "; ".join(str(entry.get("mirror") or "—") + " / " + suite + ": " + ", ".join(versions)
+                                for entry in p.get("repository_versions_by_mirror") or []
+                                for suite, versions in (entry.get("newer_versions") or {}).items() if versions)
+            if not choices:
+                choices = "; ".join(suite + ": " + ", ".join(versions)
+                                    for suite, versions in (p.get("newer_versions_by_suite") or {}).items() if versions)
+            trials = "; ".join(" / ".join(str(x) for x in (t.get("mirror"), t.get("status"), t.get("reason"),
                                   ", ".join(t.get("blockers") or [])) if x)
                                for t in p.get("trial_outcomes") or [])
-            rejected = "; ".join("rank " + str(g.get("version_rank")) + ": " +
+            rejected = "; ".join(str(g.get("mirror") or "—") + " / rank " + str(g.get("version_rank")) + ": " +
                                  ", ".join(g.get("reasons") or []) +
                                  (" / " + g["simulation_reason"] if g.get("simulation_reason") else "")
                                  for g in p.get("candidate_group_review") or [] if g.get("status")=="blocked")
