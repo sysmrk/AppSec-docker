@@ -175,7 +175,7 @@ def probe(image,row,inventory,root,findings=()):
             path=Path(tmp)/"key.gpg"
             path.write_bytes(key)
             path.chmod(0o644)
-            apt.run(["docker","create","--name",name,"--pull=never","--user","0:0",
+            apt.run(["docker","create","--name",name,"--pull=never","--network",apt.package_network(),"--user","0:0",
                      "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
                      "--entrypoint","/bin/sh",image,"-ec",PROBE,"probe",row["url"],row["component"],row["suite"],*names],60)
             apt.run(["docker","cp",str(path),name+":/tmp/appsec-vendor-key.gpg"],30)
@@ -220,7 +220,13 @@ def discover(image,report,plan,root=ROOT):
             raise ValueError("Activation references unknown sources")
         rows=[by_id[i] for i in activation["selected"]]
         evidence=(report.get("_appsec") or {}).get("fix_discovery") or {}
+        from . import severity_scope, version_targets
+        inventory=plan["inventory"]
         findings=evidence.get("findings") or []
+        if severity_scope.focused(report):
+            selected,_=version_targets.targets(report,plan)
+            inventory=version_targets.scoped_inventory(report,inventory,selected)
+            findings=findings or vendor.scanner_findings(report)
         for row in rows:
             if row["suite"]!=release:
                 continue
@@ -228,7 +234,7 @@ def discover(image,report,plan,root=ROOT):
                 settings.require_current(result["policy_sha256"],activation["generation"],row["id"])
                 if hashlib.sha256(read_bounded(policy,64*1024)).hexdigest()!=result["policy_sha256"]:
                     raise ValueError("Host policy changed before repository probe")
-                result["repositories"].append(probe(image,row,plan["inventory"],root,findings))
+                result["repositories"].append(probe(image,row,inventory,root,findings))
             except StopRequested:
                 raise
             except (ValueError,OSError,RuntimeError,subprocess.SubprocessError):
