@@ -308,7 +308,7 @@
       const res = await request("/api/ui/scans/" + encodeURIComponent(scanId) + "/vulnerabilities?limit=200" + (severity ? "&severity=" + encodeURIComponent(severity) : ""));
       clear(holder);
       detailsTable(holder, [["CVE", "vulnerability_id"], ["Severity", "severity"], ["Package", "pkg_name"], ["Installed", "installed_version"], ["Fix", "fixed_version"], ["Target", "target"]], res.findings);
-      holder.appendChild(node("p", "info-note", "Showing up to 200 findings. Full unified HTML export includes every in-scope finding. UNKNOWN requires triage; LOW is raw evidence only."));
+      holder.appendChild(node("p", "info-note", "Showing up to 200 findings in the recorded scan scope. Full unified HTML export includes every in-scope finding."));
     } catch (error) { holder.textContent = error.message; }
   }
 
@@ -318,6 +318,7 @@
     if(run?.state!=="completed"||r?.comparison!=="frozen_db")return false;
     const block=section(root,"Final result · Original vs optimized image");
     block.classList.add("unified-summary");
+    const focused=r.severity_scope==="critical_high";
     const before=r.original_severity||(run.stage==="original"?r.base_severity:null);
     const after=r.candidate_severity||{};
     // Both cards use the persisted frozen-DB comparison, not the earlier
@@ -331,7 +332,7 @@
       const card=node("article","scan-phase-card "+(i?"phase-after":"phase-before"));
       card.appendChild(node("span","phase-label",label));
       card.appendChild(node("strong","phase-count",count));
-      card.appendChild(node("small","","Frozen DB rescan · all severities, including LOW"));
+      card.appendChild(node("small","",focused?"Frozen DB rescan · HIGH/CRITICAL only":"Frozen DB rescan · historical all-severity scope"));
       if(ref)card.appendChild(node("p","small-text wide-text","Image: "+ref));
       if(id)card.appendChild(node("p","small-text wide-text","Image ID: "+id));
       if(run.updated_at)card.appendChild(node("p","small-text","Comparison recorded: "+date(run.updated_at)));
@@ -344,7 +345,7 @@
       block.appendChild(node("p","info-note","No separate Copa patch or rescan was recorded. The final card shows the verified optimized image, not a Copa result."));
     }
     const rows=node("div","severity-graph"), palette={CRITICAL:"#d74466",HIGH:"#ec8c43",MEDIUM:"#d6aa38",LOW:"#2aa88a",UNKNOWN:"#8894a8"};
-    const keys=Object.keys(palette);
+    const keys=focused?["CRITICAL","HIGH"]:Object.keys(palette);
     const max=Math.max(1,...keys.flatMap(k=>[Number(before?.[k]||0),Number(after[k]||0)]));
     for(const k of keys){
       const row=node("div","severity-graph-row"),chart=node("div","severity-chart"),values=node("div","severity-values");
@@ -356,7 +357,7 @@
       values.appendChild(node("strong","",text(before?.[k])));values.appendChild(node("span","","→"));values.appendChild(node("strong","",text(after[k])));
       row.appendChild(chart);row.appendChild(values);rows.appendChild(row);
     }
-    block.appendChild(node("p","info-note","Top: original · bottom: optimized candidate. Both scanned using the same frozen Trivy database. All severities included."));
+    block.appendChild(node("p","info-note","Top: original · bottom: optimized candidate. Same frozen Trivy DB. "+(focused?"HIGH/CRITICAL only.":"Historical all-severity scope.")));
     block.appendChild(rows);
     block.appendChild(node("p","wide-text","Final local image: "+text(r.candidate)+" · "+text(r.candidate_image_id)));
     block.appendChild(node("p","info-note","Security comparison blockers: "+((r.comparison_blockers||[]).join(", ")||"None recorded")+". Functional tests not verified; registry publication not authorized."));
@@ -391,6 +392,7 @@
     }
     const block = section(parent, optimized?"Copa patch evidence (separate from optimized candidate)":"Initial scan vs post-fix scan");
     block.classList.add("unified-summary");
+    const focused=old?.finding_metrics?.scope==="critical_high"||old?.evidence?.scope?.includes("severity=CRITICAL,HIGH");
     const scanTotal=scan=>scan?.finding_metrics?.total ?? (scan && !Object.prototype.hasOwnProperty.call(scan,"finding_metrics") &&
       scan.evidence?.verified && ["critical_count","high_count","medium_count","low_count","unknown_count"].every(k=>Number.isInteger(scan[k])) ?
       ["critical_count","high_count","medium_count","low_count","unknown_count"].reduce((n,k)=>n+scan[k],0):null);
@@ -403,7 +405,7 @@
       card.appendChild(node("strong", "phase-count",
         scanTotal(scan) ?? "—"));
       const record=i?finalRecord:originalRecord;
-      card.appendChild(node("small", "", scan ? (scan.evidence?.verified ? (scanTotal(scan)!=null?"OS + application findings · all severities":"Scan evidence incomplete · counts unavailable") : "Legacy scan · scope/identity not verified") :
+      card.appendChild(node("small", "", scan ? (scan.evidence?.verified ? (scanTotal(scan)!=null?(focused?"OS + application findings · HIGH/CRITICAL only":"OS + application findings · historical all-severity scope"):"Scan evidence incomplete · counts unavailable") : "Legacy scan · scope/identity not verified") :
         record?.status === "failed" ? "Scan failed · results unavailable" :
         record?.status === "running" ? "Scan running · results pending" : "Not scanned yet · no result available"));
       if (scan) {
@@ -419,7 +421,7 @@
     const rows = node("div", "severity-graph"), palette = {
       CRITICAL: "#d74466", HIGH: "#ec8c43", MEDIUM: "#d6aa38", LOW: "#2aa88a", UNKNOWN: "#8894a8"
     };
-    const sev = [["CRITICAL","critical_count"],["HIGH","high_count"],["MEDIUM","medium_count"],["LOW","low_count"],["UNKNOWN","unknown_count"]];
+    const sev = [["CRITICAL","critical_count"],["HIGH","high_count"],...(focused?[]:[["MEDIUM","medium_count"],["LOW","low_count"],["UNKNOWN","unknown_count"]])];
     const scale = Math.max(1, ...sev.flatMap(([,key])=>[severityCount(old,key)??0,severityCount(after,key)??0]));
     for (const [name, key] of sev) {
       const wrap = node("div", "severity-graph-row"), values = node("div", "severity-values");
@@ -437,7 +439,7 @@
       values.appendChild(node("strong","",severityCount(after,key)??"—"));
       wrap.appendChild(chart);wrap.appendChild(values);rows.appendChild(wrap);
     }
-    block.appendChild(node("p","info-note","Top bar: original scan · Bottom bar: post-patch scan. Same scale for all severities."));
+    block.appendChild(node("p","info-note","Top bar: original scan · Bottom bar: post-patch scan. Same scale for the recorded scope."));
     block.appendChild(rows);
     if (diff) {
       const changes=node("div","change-metrics");
@@ -521,14 +523,19 @@
         });
         const last=d.scans.find(x=>x.phase==="patched")||d.scans[0];
         selector.value=String(last.id);
-        ["All report severities","CRITICAL","HIGH","MEDIUM","UNKNOWN","LOW"].forEach((name,i)=>{
-          const o=node("option","",name);o.value=i?name:"";severity.appendChild(o);
-        });
+        const setSeverityOptions=()=>{
+          const scan=d.scans.find(s=>String(s.id)===selector.value);
+          const focused=scan?.finding_metrics?.scope==="critical_high"||scan?.evidence?.scope?.includes("severity=CRITICAL,HIGH");
+          clear(severity);
+          const names=focused?["HIGH + CRITICAL","CRITICAL","HIGH"]:["Historical report scope","CRITICAL","HIGH","MEDIUM","UNKNOWN","LOW"];
+          names.forEach((name,i)=>{const o=node("option","",name);o.value=i?name:"";severity.appendChild(o);});
+        };
+        setSeverityOptions();
         filters.appendChild(selector);filters.appendChild(severity);evidence.appendChild(filters);
         const table=node("div");table.id="finding-table";evidence.appendChild(table);
         root.appendChild(evidence);
         const load=()=>loadVulnerabilities(selector.value,severity.value);
-        selector.addEventListener("change",load);severity.addEventListener("change",load);
+        selector.addEventListener("change",()=>{setSeverityOptions();load();});severity.addEventListener("change",load);
         evidence.addEventListener("toggle",()=>{if(evidence.open&&table.childNodes.length===0)load();});
       }
       const advanced=node("details","advanced-evidence");
@@ -907,7 +914,7 @@
               planResult.appendChild(node("p", "info-note", "Verified evidence is not available for this stage."));
               return;
             }
-            showMetrics(planResult, [["Package groups", plan.package_group_count], ["Findings (all severities)", plan.finding_count]]);
+            showMetrics(planResult, [["Package groups", plan.package_group_count], ["In-scope findings", plan.finding_count]]);
             const strategies = Object.entries(plan.strategy_summary).map(([name, counts]) => ({name: name.replaceAll("_"," "), ...counts}));
             detailsTable(planResult, [["Suggested strategy","name"],["Package groups","package_groups"],["Findings","findings"]], strategies);
             planResult.appendChild(node("p", "info-note", "Planning only; reported fixes are not verified package availability. Experimental paths do not execute."));
@@ -953,7 +960,7 @@
             ["OS without known fix", eligibility.os_no_known_fix],
             ["Application with known fix", eligibility.application_fixable],
             ["Application without known fix", eligibility.application_no_known_fix]]);
-          controls.appendChild(node("p", "info-note", "Eligibility uses all severities, including LOW retained in raw evidence. Application fixes require dependency updates/rebuilds."));
+          controls.appendChild(node("p", "info-note", "Eligibility uses the recorded scan scope. Application fixes require dependency updates/rebuilds."));
         }
         if (data.patch_enabled && eligibility?.eligible) {
           const warning = node("div", "warning",
@@ -991,7 +998,11 @@
             showMetrics(box,[["Fixed by direct DB",direct.db_fixed_original_occurrences],
               ["Still matches initial advisories",direct.db_vulnerable_original_occurrences],
               ["Unresolved initial findings",direct.db_unknown_original_occurrences]]);
-            box.appendChild(node("p","info-note","Direct DB applicability counts cover all initially vulnerable Debian packages and all severities. Package versions, rejected trials and unmatched evidence are in the HTML report. Raw final scanner findings are separate."));
+            box.appendChild(node("p","info-note","Direct DB applicability covers the initially in-scope Debian findings. Package versions, rejected trials and unmatched evidence are in the HTML report. Raw final scanner findings are separate."));
+          }
+          const residual=direct.residual_review;
+          if(residual?.by_reason){
+            detailsTable(box,[["Remaining reason","reason"],["Occurrences","count"]],Object.entries(residual.by_reason).map(([reason,count])=>({reason:reason.replaceAll("_"," "),count})).sort((a,b)=>b.count-a.count));
           }
           const v=direct.vendor_verification;
           if(v?.status==="observed"){
