@@ -154,6 +154,14 @@ def probe_script():
     script = PROBE.replace("for version_rank in 1 2; do",
         """max_rank=$(awk '{n[$1]++} END{m=1;for(p in n)if(n[p]>m)m=n[p];print m}' "$work/versions")
 for version_rank in $(seq 1 "$max_rank"); do""")
+    # Include every authenticated suite in the exact-pin trial universe.
+    # The legacy bulk stable plan still runs first; already installed pins
+    # are excluded later by incremental_updates.
+    script = script.replace('printf \'%s\\n\' "$@" > "$work/inventory-names"',
+        """awk -F '\\t' '$1=="@@REPO"{print $2,$3}' "$work/catalog" | sort -u > "$work/versions"
+printf '%s\\n' "$@" > "$work/inventory-names" """.rstrip())
+    script = script.replace('apt-cache show "$name=$best" > "$work/show"',
+                            'apt-cache show "$name=$best" > "$work/show" || : > "$work/show"')
     script = script.replace('if test "$count" -gt 256;', 'if test "$count" -gt 2000;')
     script = script.replace('if test "$groups" -gt 24;', 'if test "$groups" -gt 2000;')
     script = script.replace("echo '@@COMPLETE'\ndone", "echo '@@COMPLETE'\nif test \"$count\" -eq 0; then break; fi\ndone")
@@ -381,7 +389,8 @@ def parse_repository_catalog(output,inventory,selected,release):
         newer={suite:[v for v in values if not vendor.ge(installed,v)] for suite,values in versions.items()}
         rows.append({"package":name,"installed_version":installed,"available_versions":versions,
                      "newer_versions":newer,"original_advisory_ids":selected[name]["advisory_ids"],
-                     "has_newer_version":any(newer.values()),"security_status":"not_assessed"})
+                     "has_newer_version":any(newer.values()),"repository_identity_observed":any(versions.values()),
+                     "security_status":"not_assessed"})
     return {"status":"completed","suites":list(suites),"packages":rows,
             "vulnerable_binaries_with_newer_version":sum(r["has_newer_version"] for r in rows),
             "vulnerable_binaries_without_newer_version":sum(not r["has_newer_version"] for r in rows),
