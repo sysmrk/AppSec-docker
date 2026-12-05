@@ -82,14 +82,14 @@ def endpoint_unavailable(stderr, endpoints):
     return True
 
 
-def availability(image, mirrors):
+def availability(image, mirrors, *, targets=None):
     if not mirrors or len(mirrors)!=len(set(mirrors)) or any(m not in apt.MIRRORS for m in mirrors):
         raise ValueError("Use a unique explicitly approved mirror priority list")
     attempts=[]
     for mirror in mirrors:
         apt.package_mirrors.require_debian(mirror)
         try:
-            result=apt.availability(image,mirror)
+            result=apt.availability(image,mirror,targets=targets) if targets is not None else apt.availability(image,mirror)
         except subprocess.TimeoutExpired:
             attempts.append({"mirror":mirror,"status":"transport_unavailable"})
             continue
