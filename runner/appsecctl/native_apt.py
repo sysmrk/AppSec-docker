@@ -79,7 +79,8 @@ def plan(image,report,mirrors,*,generic=False):
     for row in updates.values():
         apt.container(image,'dpkg --compare-versions "$1" lt "$2"',[row["before"],row["after"]])
     result={"schema":SCHEMA,"image_id":image,"mirror":available["mirror"],"mirror_priority":list(mirrors),
-            "updates":updates,"inventory":rows,"report_sha256":hashlib.sha256(audit.input_bytes(report)).hexdigest(),
+            "updates":updates,"inventory":rows,"repository_attempts":available.get("attempts",[]),
+            "report_sha256":hashlib.sha256(audit.input_bytes(report)).hexdigest(),
             "approval_required":bool(updates),"publication_authorized":False}
     if bulk_blocked:
         result["bulk_upgrade_status"]="blocked_preservation_policy_individual_trials_required"
