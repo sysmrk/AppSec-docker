@@ -167,9 +167,13 @@ def assess(original, final, lookup, expected_hash):
                 row["direct_db_match"] = "match_no_known_fix"
             # Missing advisory in the same DB that produced the initial
             # finding is an inconsistency, not evidence that a CVE is fixed.
+        before_same = ([t for t in thresholds(before[1], before[2], advisory) if t["same_release"]]
+                       if before else [])
         row["fixed_by_db"] = (bool(old) and row["binary_version_change"] == "upgraded"
                               and row["source_version_change"] == "upgraded"
-                              and row["direct_db_match"] == "no_match")
+                              and row["direct_db_match"] == "no_match"
+                              and any(t["threshold_met"] is False for t in before_same))
+        row["db_scanner_disagreement"] = (row["direct_db_match"] == "no_match" and bool(new))
         rows.append(row)
 
     # Independently enumerate candidate source-package advisory matches, even
