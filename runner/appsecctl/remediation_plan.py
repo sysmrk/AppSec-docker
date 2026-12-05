@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 import hashlib
 
-from . import remediation_audit as audit, scan_evidence
+from . import remediation_audit as audit, scan_evidence, severity_scope
 
 SCHEMA = "appsec.remediation-plan/v1"
 STRATEGIES = {
@@ -79,6 +79,8 @@ def build(payload, stage="original"):
         highest = min(severity_counts, key=lambda s: RANK[s])
         options = []
         for strategy in package_options(cls, kind, known, uncertain):
+            if severity_scope.focused(report) and strategy == "os_comprehensive":
+                continue
             label, readiness, requirement = STRATEGIES[strategy]
             options.append({"strategy": strategy, "label": label, "readiness": readiness,
                             "requirement": requirement})
