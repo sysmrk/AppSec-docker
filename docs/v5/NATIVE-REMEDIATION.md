@@ -343,3 +343,36 @@ worker using the launcher. An existing tested bridge can be reused instead.
 The exact APT socket-wait error observed in this incident is now classified
 as transport failure; signature/certificate/hash errors remain fail-closed.
 Other package-manager adapters are not covered by this new bridge setting.
+
+
+### Residual vulnerability review (after final scan)
+
+The raw Trivy result and the direct DB result are always retained. The final
+HTML report now accounts for **each** residual occurrence by its package version
+change, source package and primary evidence reason, including same-release
+vendor open/undetermined status, another release's threshold, upstream leads,
+DB disagreement and missing evidence. These categories are not new fix counts.
+
+The Debian Security Tracker and curl's official JSON feed are independent.
+A tracker timeout no longer prevents curl upstream review: validated Trivy
+package identities provide the original version/advisory input. A fresh
+operator-host curl snapshot or a bounded HTTPS download/cache is accepted
+for research. When an operator-selected package egress bridge is configured,
+the two HTTPS feeds use a read-only non-root helper created from the current
+worker's immutable image; no Docker socket or host volume is mounted in it.
+The two URLs are explicitly allowlisted, HTTPS certificate verification stays
+enabled, and the target image is never used for vendor HTTPS downloads.
+
+For restricted/offline sites, place fresh operator-provided JSON snapshots in
+`fix-discovery-cache/debian-tracker.json` and
+`fix-discovery-cache/curl-vuln.json`. Both are read-only to the worker. Host
+snapshots are provenance-labelled research inputs, not authenticated worker
+downloads; their file timestamp is not an upstream publication timestamp.
+The cache TTL is six hours. No network failure is interpreted as absence of
+a vulnerability or a fix.
+
+Official sources: https://security-tracker.debian.org/tracker/data/json and
+https://curl.se/docs/vuln.json. Other upstream source packages require
+explicit reviewed adapters; no generic comparison of Debian and upstream
+version strings is permitted. Cross-release packages are never installed
+solely because an advisory threshold in a different Debian release is met.
