@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 
-from . import scan_evidence, package_versions
+from . import scan_evidence, package_versions, severity_scope
 
 SCHEMA = "appsec.remediation-audit/v1"
 SCOPE = "os,library; all fix statuses"
@@ -37,10 +37,11 @@ def verified(scan):
         report = scan["raw_report"]
         evidence = report["_appsec"]
         image_id = evidence["image_id"]
-        if (evidence.get("verified") is not True or evidence.get("scope") != SCOPE
+        if (evidence.get("verified") is not True or evidence.get("scope") not in (SCOPE,severity_scope.FOCUSED)
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id)):
             return False
         scan_evidence.validate_report(report, image_id)
+        severity_scope.validate(report)
         for target in report["Results"]:
             if any(not isinstance(target.get(k), str) or not target[k] for k in ("Class", "Type", "Target")):
                 return False
@@ -100,6 +101,8 @@ def analyze(payload: dict, *, benchmark: bool = False) -> dict:
         return result
     result["status"] = "original_verified"
     a = original["raw_report"]
+    if severity_scope.focused(a):
+        result["warnings"]=["HIGH/CRITICAL only; out-of-scope severities are not measured. Absence is not proof of remediation."]
     before, _, _ = index(a)
     result["original_scan_id"] = str(original["id"])
     result["original_image_id"] = a["_appsec"]["image_id"]
@@ -130,6 +133,7 @@ def analyze(payload: dict, *, benchmark: bool = False) -> dict:
                   and patched and str(d.get("patched_scan_id")) == str(patched["id"])
                   for d in payload.get("diffs") or []))
     pair = bool((linked or benchmark) and patched_verified
+                and severity_scope.compatible(a,patched["raw_report"])
                 and a["_appsec"]["image_id"] != patched["raw_report"]["_appsec"]["image_id"])
     after, new_inventory, coverage = {}, {}, set()
     if pair:
