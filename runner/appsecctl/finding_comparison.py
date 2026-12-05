@@ -39,12 +39,14 @@ def report_metrics(scan):
     if not verified(scan):
         return None
     entries=findings(scan)
-    levels=("CRITICAL","HIGH","MEDIUM","LOW","UNKNOWN")
+    from . import severity_scope
+    focused=severity_scope.focused(scan["raw_report"])
+    levels=severity_scope.LEVELS if focused else ("CRITICAL","HIGH","MEDIUM","LOW","UNKNOWN")
     counts=Counter(v["severity"] if v["severity"] in levels else "UNKNOWN" for v in entries)
     severity={s:counts[s] for s in levels}
     return {"total":len(entries),"severity":severity,
             "unique_advisory_ids":len({v["cve"] for v in entries}),
-            "scope":"all_severities","source":"verified_raw_trivy_report"}
+            "scope":"critical_high" if focused else "all_severities","source":"verified_raw_trivy_report"}
 
 
 def normalized_target(cls, name):
