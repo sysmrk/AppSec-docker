@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
+import tarfile
 import os
 import re
 import subprocess
@@ -16,12 +19,71 @@ def local_image_id(reference: str) -> str:
     return identifier
 
 
+def archive_platform(image_id):
+    """Select the inspected platform before exporting an immutable local image."""
+    result = subprocess.run(["docker", "image", "inspect", image_id],
+                            check=True, capture_output=True, text=True, timeout=30)
+    images = json.loads(result.stdout)
+    if len(images) != 1 or images[0].get("Id") != image_id:
+        raise RuntimeError("SCAN_EVIDENCE_INVALID: Image inspection changed")
+    info = images[0]
+    platform = "/".join(x for x in (info.get("Os"), info.get("Architecture"), info.get("Variant")) if x)
+    if not re.fullmatch(r"[a-z0-9]+/[a-z0-9]+(?:/[a-z0-9]+)?", platform):
+        raise RuntimeError("SCAN_EVIDENCE_INVALID: Unknown image platform")
+    return platform, info
+
+
+def archive_identity(archive, image_id, info):
+    """Bind the saved single-platform config digest to the inspected image.
+
+    Docker's containerd store may expose a manifest/index ID instead of the
+    config digest Trivy uses for archive scans. Never overwrite scanner IDs.
+    Require the exported config bytes, platform and rootfs DiffIDs to match
+    the immutable image inspection. The archive is local docker-save output;
+    no extraction or untrusted paths are executed.
+    """
+    def read_member(tar, name):
+        member = tar.getmember(name)
+        if not member.isfile() or not 0 < member.size <= 16 * 1024 * 1024:
+            raise RuntimeError("SCAN_EVIDENCE_INVALID: Invalid archive metadata")
+        with tar.extractfile(member) as stream:
+            return stream.read()
+    with tarfile.open(archive, "r:*") as tar:
+        manifest = json.loads(read_member(tar, "manifest.json"))
+        if not isinstance(manifest, list) or len(manifest) != 1:
+            raise RuntimeError("SCAN_EVIDENCE_INVALID: Expected exactly one saved platform")
+        config_bytes = read_member(tar, manifest[0]["Config"])
+    config_id = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
+    config = json.loads(config_bytes)
+    layers = (info.get("RootFS") or {}).get("Layers")
+    if (info.get("Id") != image_id or not isinstance(layers, list)
+            or (config.get("rootfs") or {}).get("diff_ids") != layers
+            or config.get("os") != info.get("Os")
+            or config.get("architecture") != info.get("Architecture")):
+        raise RuntimeError("SCAN_EVIDENCE_INVALID: Archive config differs from inspected image")
+    # When Docker supplies a descriptor, its digest must agree with the
+    # manifest-style ID. On classic stores the config digest equals the ID.
+    descriptor = info.get("Descriptor") or {}
+    if config_id != image_id and descriptor.get("digest") != image_id:
+        raise RuntimeError("SCAN_EVIDENCE_INVALID: Cannot bind manifest ID to saved config")
+    return {"schema": "appsec.archive-identity/v1", "docker_image_id": image_id,
+            "config_image_id": config_id, "rootfs_layers": layers,
+            "platform": config["os"] + "/" + config["architecture"]}
+
+
 def validate_report(report: dict, expected_id: str) -> None:
     if not isinstance(report, dict) or report.get("ArtifactType") != "container_image":
         raise RuntimeError("SCAN_EVIDENCE_INVALID: Report is not a container image scan")
     metadata = report.get("Metadata") or {}
     if metadata.get("ImageID") != expected_id:
-        raise RuntimeError("SCAN_EVIDENCE_INVALID: Trivy ImageID differs from Docker image ID")
+        proof = (report.get("_appsec") or {}).get("archive_identity") or {}
+        if not (proof.get("schema") == "appsec.archive-identity/v1"
+                and proof.get("docker_image_id") == expected_id
+                and proof.get("config_image_id") == metadata.get("ImageID")
+                and re.fullmatch(r"sha256:[a-f0-9]{64}", str(proof.get("config_image_id")))
+                and isinstance(proof.get("rootfs_layers"), list)
+                and metadata.get("DiffIDs") == proof["rootfs_layers"]):
+            raise RuntimeError("SCAN_EVIDENCE_INVALID: Trivy ImageID differs from Docker image ID; no matching archive proof")
     results = report.get("Results")
     if not isinstance(results, list) or not results:
         raise RuntimeError("SCAN_EVIDENCE_INVALID: Trivy returned no scan targets; zero CVEs cannot be verified")
