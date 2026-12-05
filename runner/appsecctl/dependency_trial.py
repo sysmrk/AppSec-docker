@@ -9,7 +9,12 @@ from . import apt_optimization as apt, dependency_review as review, fix_discover
 
 
 def enabled():
-    return os.getenv("APPSEC_V4_BACKPORT_DEPENDENCIES","false").lower()=="true"
+    # The explicitly local comprehensive V5 mode may resolve exact signed
+    # dependency closures. The limits, archive hashes, no-removal policy
+    # and final inventory checks below still apply.
+    native = (os.getenv("APPSEC_V5_NATIVE_TEST","false").strip().lower()=="true"
+              and os.getenv("APPSEC_V4_FLEET_TEST","false").strip().lower()=="true")
+    return native or os.getenv("APPSEC_V4_BACKPORT_DEPENDENCIES","false").lower()=="true"
 
 
 def transaction(plan, roots, simulation):
