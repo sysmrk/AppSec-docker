@@ -25,6 +25,62 @@ def transport_error(stderr):
         "failed to fetch" in line or "some index files failed to download" in line for line in errors)
 
 
+def endpoint_unavailable(stderr, endpoints):
+    """Recognize only explicit missing/redirected approved index URLs.
+
+    APT emits secondary "not signed"/"no Release file" errors when an
+    index cannot be fetched. Allow a new independent authenticated probe
+    only if each such error is explained by an exact failed approved URL.
+    Never follow a redirect or accept bad signatures, hashes, or TLS.
+    """
+    raw=str(stderr or "")
+    lower=raw.lower()
+    if any(x in lower for x in ("no_pubkey","expkeysig","badsig","signature",
+                                "certificate","tls","ssl","hash sum mismatch",
+                                "checksum","expired","clearsigned","not valid yet",
+                                "401 unauthorized","403 forbidden")):
+        return False
+    import re
+    errors=[line.strip() for line in raw.splitlines() if line.startswith("E:")]
+    failed={}
+    for line in errors:
+        match=re.fullmatch(r"E: Failed to fetch (https?://\S+)\s+(.+)",line)
+        if not match:
+            continue
+        url,reason=match.groups()
+        if not any(url.startswith(ep.rstrip("/")+"/dists/") for ep in endpoints):
+            return False
+        if not re.match(r"(?:301 Moved Permanently|302 Found|307 Temporary Redirect|308 Permanent Redirect|404 Not Found)(?:\s|$)",reason,re.I):
+            return False
+        failed[url]=reason
+    # Some APT versions print 404 only on the Err line, not E: Failed
+    # to fetch. Pair that diagnostic with the repository error exactly.
+    lines=raw.splitlines()
+    for i,line in enumerate(lines[:-1]):
+        match=re.fullmatch(r"Err:\d+ (https?://\S+) (\S+) (InRelease|Release)",line.strip())
+        if match and re.match(r"404 Not Found(?:\s|$)",lines[i+1].strip(),re.I):
+            base,suite,kind=match.groups()
+            if base.rstrip("/") not in {ep.rstrip("/") for ep in endpoints}:
+                return False
+            failed[base.rstrip("/")+"/dists/"+suite+"/"+kind]="404 Not Found"
+    if not failed or not errors:
+        return False
+    for line in errors:
+        if line.startswith("E: Failed to fetch "):
+            if line.split()[4] not in failed:
+                return False
+            continue
+        if line == "E: Some index files failed to download.":
+            continue
+        match=re.fullmatch(r"E: The repository '(https?://\S+) (\S+) (InRelease|Release)' (?:is not signed|does not have a Release file)\.",line)
+        if not match:
+            return False
+        base,suite,kind=match.groups()
+        if base.rstrip("/")+"/dists/"+suite+"/"+kind not in failed:
+            return False
+    return True
+
+
 def availability(image, mirrors):
     if not mirrors or len(mirrors)!=len(set(mirrors)) or any(m not in apt.MIRRORS for m in mirrors):
         raise ValueError("Use a unique explicitly approved mirror priority list")
@@ -37,8 +93,12 @@ def availability(image, mirrors):
             attempts.append({"mirror":mirror,"status":"transport_unavailable"})
             continue
         except subprocess.CalledProcessError as exc:
+            if endpoint_unavailable(exc.stderr,apt.MIRRORS[mirror]):
+                attempts.append({"mirror":mirror,"status":"index_endpoint_unavailable"})
+                print("APT_MIRROR_UNAVAILABLE mirror="+mirror+" reason=redirect_or_missing_index",flush=True)
+                continue
             if not transport_error(exc.stderr):
-                raise RuntimeError("APT probe failed; unknown or trust error; fallback refused") from None
+                raise RuntimeError("APT_REPOSITORY_TRUST: Approved mirror "+mirror+" failed validation or returned an unrecognized error; fallback refused") from None
             attempts.append({"mirror":mirror,"status":"transport_unavailable"})
             continue
         attempts.append({"mirror":mirror,"status":"repository_checked"})
