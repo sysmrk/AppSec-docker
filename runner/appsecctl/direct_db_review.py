@@ -95,6 +95,20 @@ def assess(original, final, lookup, expected_hash):
                            "raw_status": raw.get("Status")})
         return sorted(result, key=lambda x: (x["release"], str(x["fixed_source_version"])))
 
+    # The reader returns package bucket coverage even for missing records.
+    # Require the exact same-release bucket and consistent record counts
+    # before claiming a negative applicability result.
+    covered = set()
+    for entry in lookup.get("coverage") or []:
+        m = BUCKET.fullmatch(entry.get("bucket", ""))
+        source = entry.get("source_package")
+        if not m or m[1] != release or not entry.get("package_present"):
+            continue
+        actual = sum(len([v for rel, v in values if rel == release])
+                     for (pkg, _), values in records.items() if pkg == source)
+        if type(entry.get("records")) is int and entry["records"] == actual and actual > 0:
+            covered.add(source)
+
     def group(t):
         out = defaultdict(list)
         for v in t.get("Vulnerabilities") or []:
@@ -142,6 +156,20 @@ def assess(original, final, lookup, expected_hash):
             else:
                 state = "same_release_threshold_not_met"
         row["assessment"] = state
+        row["direct_db_match"] = "unknown"
+        if state != "identity_or_coverage_unknown" and after and after[1] in covered:
+            same = [t for t in row["thresholds"] if t["same_release"]]
+            if same and all(t["threshold_met"] is True for t in same):
+                row["direct_db_match"] = "no_match"
+            elif same and any(t["threshold_met"] is False for t in same):
+                row["direct_db_match"] = "vulnerable_match"
+            elif same:
+                row["direct_db_match"] = "match_no_known_fix"
+            # Missing advisory in the same DB that produced the initial
+            # finding is an inconsistency, not evidence that a CVE is fixed.
+        row["fixed_by_db"] = (bool(old) and row["binary_version_change"] == "upgraded"
+                              and row["source_version_change"] == "upgraded"
+                              and row["direct_db_match"] == "no_match")
         rows.append(row)
 
     # Independently enumerate candidate source-package advisory matches, even
@@ -160,7 +188,36 @@ def assess(original, final, lookup, expected_hash):
                                           "advisory_id": advisory, "thresholds": evidence,
                                           "scanner_reported_name_match": (name, advisory) in reported_names,
                                           "assessment": "review_only"})
+    # Every initially vulnerable binary, not just changed packages.
+    per_package = {}
+    for row in rows:
+        name = row["package"]
+        before, after = row["before_identity"], row["after_identity"]
+        item = per_package.setdefault(name, {
+            "package": name, "before_version": before[0] if before else None,
+            "after_version": after[0] if after else None,
+            "source_package": after[1] if after else None,
+            "source_version_after": after[2] if after else None,
+            "version_change": row["binary_version_change"],
+            "initial_occurrences": 0, "final_scanner_occurrences": 0,
+            "fixed_by_db": 0, "db_vulnerable_match": 0,
+            "db_match_no_known_fix": 0, "db_unknown": 0,
+            "db_no_match_without_upgrade": 0})
+        n = row["before_occurrences"]
+        item["initial_occurrences"] += n
+        item["final_scanner_occurrences"] += row["after_occurrences"]
+        field = ("fixed_by_db" if row["fixed_by_db"] else
+                 {"no_match": "db_no_match_without_upgrade",
+                  "vulnerable_match": "db_vulnerable_match",
+                  "match_no_known_fix": "db_match_no_known_fix",
+                  "unknown": "db_unknown"}[row["direct_db_match"]])
+        item[field] += n
+    package_rows = [p for p in per_package.values() if p["initial_occurrences"]]
     return {"schema": "appsec.direct-db-review/v1", "db_sha256": expected_hash,
+            "package_version_review": package_rows,
+            "db_fixed_original_occurrences": sum(p["fixed_by_db"] for p in package_rows),
+            "db_vulnerable_original_occurrences": sum(p["db_vulnerable_match"] + p["db_match_no_known_fix"] for p in package_rows),
+            "db_unknown_original_occurrences": sum(p["db_unknown"] + p["db_no_match_without_upgrade"] for p in package_rows),
             "original_image_id": original["Metadata"]["ImageID"],
             "candidate_image_id": final["Metadata"]["ImageID"],
             "before_os_occurrences": sum(map(len, af.values())),
