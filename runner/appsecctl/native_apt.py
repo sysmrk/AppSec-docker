@@ -61,7 +61,8 @@ def plan(image,report,mirrors,*,generic=False):
         raise ValueError("Initial native backend is limited to trusted nginx images")
     available=repo.availability(image,mirrors)
     if available["status"]!="repository_checked":
-        raise ValueError("Approved repositories unavailable; no upgrade conclusion")
+        checked=", ".join(str(x.get("mirror")) for x in available.get("attempts",[]))
+        raise RuntimeError("APT_REPOSITORIES_UNAVAILABLE: Checked approved mirrors: "+checked)
     bulk_blocked=False
     try:
         updates=changes(available["simulation"],rows)
