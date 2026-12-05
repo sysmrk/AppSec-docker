@@ -60,6 +60,7 @@ def run_checked(command, timeout):
 
 
 def scanner_args(scanner_id, work, name):
+    from . import severity_scope
     return ["docker", "run", "--rm", "--name", name, "--pull=never", "--network", "none",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp",
@@ -68,7 +69,7 @@ def scanner_args(scanner_id, work, name):
             "--mount", f"type=bind,src={work / 'output'},dst=/output",
             scanner_id, "image", "--cache-dir", "/cache", "--input", "/image.tar",
             "--scanners", "vuln", "--pkg-types", "os,library", "--list-all-pkgs",
-            "--ignore-unfixed=false", "--ignorefile", "/dev/null",
+            *severity_scope.scanner_args(), "--ignore-unfixed=false", "--ignorefile", "/dev/null",
             "--skip-db-update", "--skip-java-db-update", "--offline-scan",
             "--format", "json", "--output", "/output/report.json"]
 
@@ -101,9 +102,11 @@ def scan_one(ref, iid, scanner_id, frozen, manifest, output, label, timeout):
         if snapshot_manifest(cache) != manifest:
             raise RuntimeError("Scanner database content changed during benchmark")
         report = json.loads((work / "output" / "report.json").read_text(encoding="utf-8"))
-        report["_appsec"] = {"verified": False, "scope": audit.SCOPE, "image_id": iid,
+        from . import severity_scope
+        report["_appsec"] = {"verified": False, "scope": severity_scope.scope(), "image_id": iid,
                              "scanner_image": scanner_id, "archive_identity": proof}
         scan_evidence.validate_report(report, iid)
+        severity_scope.validate(report)
         report["_appsec"]["verified"] = True
         scan = {"id": label, "phase": "original" if label == "original" else "patched",
                 "status": "success", "image_ref": ref, "raw_report": report}
