@@ -473,12 +473,15 @@ def discover(image,report,plan):
     release=vendor.RELEASES[str(report["Metadata"]["OS"]["Name"]).split(".")[0]]
     main,security=apt.MIRRORS[mirror]
     selected,unmatched=version_targets.targets(report,plan)
+    scoped=version_targets.scoped_inventory(report,inventory,selected)
+    if not scoped:
+        raise ValueError("No in-scope package roots for version discovery")
     name="appsec-binary-probe-"+uuid4().hex
     job_watch.emit("binary_discovery")
     try:
         output=apt.run(["docker","run","--rm","--name",name,"--pull=never","--network",apt.package_network(),"--user","0:0",
              "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
-             "--entrypoint","/bin/sh",image,"-ec",probe_script(),"probe",main,security,release,*version_targets.ordered_inventory(inventory,selected)],1800 if comprehensive_enabled() else 420)
+             "--entrypoint","/bin/sh",image,"-ec",probe_script(),"probe",main,security,release,*version_targets.ordered_inventory(scoped,selected)],1800 if comprehensive_enabled() else 420)
         evidence=(report.get("_appsec") or {}).get("fix_discovery") or {}
         findings=evidence.get("findings") or vendor.scanner_findings(report)
         catalog_text,marker,rounds=output.partition("@@ENDREPOSITORIES\n")
