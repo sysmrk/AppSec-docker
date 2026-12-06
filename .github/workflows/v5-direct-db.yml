@@ -55,6 +55,7 @@ jobs:
           docker pull --platform linux/amd64 ubuntu:noble-20240429
           docker pull --platform linux/amd64 almalinux:9.3
           docker pull --platform linux/amd64 rockylinux:9.3
+          docker pull --platform linux/amd64 oraclelinux:9.3
           for release in 3.22.0 3.23.0 3.24.0; do docker pull --platform linux/amd64 alpine:"$release"; done
           mkdir -p "$RUNNER_TEMP/v5-db"
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$RUNNER_TEMP/v5-db:/cache" aquasec/trivy:latest image --cache-dir /cache --no-progress --download-db-only
@@ -62,4 +63,4 @@ jobs:
           sudo mkdir -p /optimization
           docker volume create --driver local --opt type=none --opt o=bind --opt device=/optimization appsec-ci-v5-optimization
           trap 'docker volume rm appsec-ci-v5-optimization' EXIT
-          sudo env "PATH=$PATH" PYTHONPATH=runner APPSEC_OPTIMIZATION_VOLUME=appsec-ci-v5-optimization python3 tests/integration_v5_real_db.py --scanner aquasec/trivy:latest --image nginx:stable --cache "$RUNNER_TEMP/v5-db" --reader /tmp/appsec-db-query --trial-reuse --ubuntu ubuntu:noble-20240429 --alpine alpine:3.22.0 --alpine alpine:3.23.0 --alpine alpine:3.24.0 --rpm almalinux:9.3 --rpm rockylinux:9.3
+          sudo env "PATH=$PATH" PYTHONPATH=runner APPSEC_OPTIMIZATION_VOLUME=appsec-ci-v5-optimization python3 tests/integration_v5_real_db.py --scanner aquasec/trivy:latest --image nginx:stable --cache "$RUNNER_TEMP/v5-db" --reader /tmp/appsec-db-query --trial-reuse --ubuntu ubuntu:noble-20240429 --alpine alpine:3.22.0 --alpine alpine:3.23.0 --alpine alpine:3.24.0 --rpm almalinux:9.3 --rpm rockylinux:9.3 --rpm oraclelinux:9.3
