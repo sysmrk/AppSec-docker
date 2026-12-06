@@ -102,6 +102,34 @@ for b in r['exported_binaries']:
     assert hashlib.sha256(p.read_bytes()).hexdigest()==b['sha256']
 print('PASS binary export and host-side SHA256 validation')
 PY
+# Create independently packaged synthetic baseline with the original version.
+mkdir -p "$work/baseline"
+for package in lab lab-common; do
+  mkdir -p "$work/original-$package/DEBIAN" "$work/original-$package/usr/share/$package"
+  printf 'Package: %s\nVersion: 1.0-1\nArchitecture: all\nSource: lab\nMaintainer: CI <ci@example.invalid>\nDescription: synthetic baseline\n' "$package" > "$work/original-$package/DEBIAN/control"
+  printf 'old\n' > "$work/original-$package/usr/share/$package/example.txt"
+  dpkg-deb --build "$work/original-$package" "$work/baseline/${package}_1.0-1_all.deb"
+done
+python3 - "$work/baseline" "$work/contract.json" <<'PY'
+import hashlib,json,sys,pathlib
+root=pathlib.Path(sys.argv[1])
+rows=[{"package":p.name.split("_")[0],"architecture":"all","version":"1.0-1",
+       "file":p.name,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()} for p in sorted(root.glob("*.deb"))]
+(root/"baseline.json").write_text(json.dumps({"target_contract":json.load(open(sys.argv[2])),"binaries":rows}))
+PY
+# Quarantine is private; stage a read-only copy in the dedicated synthetic CI fixture.
+cp -r "$work/quarantine" "$work/inspect-input"
+chmod 755 "$work/inspect-input"
+chmod 644 "$work/inspect-input/"*
+python3 "$root/scripts/source-binary-inspect.py" --image "$image" --quarantine "$work/inspect-input" --baseline "$work/baseline" --target-contract "$work/contract.json" > "$work/inspection.json"
+python3 - "$work/inspection.json" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+assert r["status"]=="preflight_no_checked_regression",r
+assert r["binary_metadata_independently_verified"] and len(r["packages"])==2
+assert not r["abi_compatibility_proven"] and not r["installation_authorized"]
+print("PASS independent binary metadata and non-ELF payload preflight")
+PY
 printf '\n#tampered\n' >> "$work/patches/fix.patch"
 if python3 "$root/scripts/source-patch-trial.py" --image "$image" --dsc "$work/bundle/lab_1.0-1.dsc" --keyring "$work/keyring.gpg" --fingerprint "$fingerprint" --source lab --version 1.0-1 --patches "$work/patches"; then
   echo 'Tampered patch unexpectedly passed' >&2
