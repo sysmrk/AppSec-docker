@@ -252,7 +252,9 @@ def attach(review, original, execution):
     supported_remaining = sum(min(r["before_occurrences"], r["after_occurrences"]) for r in supported)
     leads = sum(r["after_occurrences"] for r in rows
                 if r["vendor_verification"]["status"] in ("upstream_fix_lead", "vendor_threshold_lead"))
-    return {**review, "rows": rows, "residual_review": residual_summary(rows), "vendor_verification": {
+    from . import archive_reference
+    reference = archive_reference.review(rows, release) if severity_scope.focused(original) else {"status":"disabled"}
+    return {**review, "rows": rows, "residual_review": residual_summary(rows), "archive_reference": reference, "vendor_verification": {
         "status": "observed", "assessment_counts": dict(Counter(r["vendor_verification"]["status"] for r in rows)),
         "authenticated_tracker_snapshot": bool(trusted_tracker),
         "candidate_archive_evidence_bound": bool(bound),

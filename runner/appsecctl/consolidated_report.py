@@ -395,6 +395,16 @@ def direct_db_section(original, patched, verified_pair):
         for source in residual.get("by_source") or []:
             html += '<tr><td>' + e(source["source"]) + '</td><td>' + e(source["occurrences"]) + '</td><td>' + e(" · ".join(k.replace("_"," ")+": "+str(v) for k,v in sorted(source["reasons"].items()))) + '</td></tr>'
         html += '</tbody></table></div></details>'
+    reference = record.get("archive_reference") or {}
+    if reference.get("status") not in (None, "disabled"):
+        html += '<h3>Independent Debian source archive reference</h3><p class="muted">Source versions are research leads only: not signed binary availability, ABI compatibility, a mirror freshness verdict or remediation evidence. Raw counts remain unchanged.</p>'
+        html += '<p>Status: '+e(reference.get("status"))+' · Sources selected: '+e(reference.get("selected_sources"))+' · Sources not queried: '+e(reference.get("unselected_sources"))+'</p>'
+        html += '<div class="table-scroll"><table><thead><tr><th>Source</th><th>Installed source version</th><th>Remaining occurrences</th><th>Reference suite/version</th><th>Status</th><th>Evidence URL / SHA256</th></tr></thead><tbody>'
+        for item in reference.get("rows") or []:
+            versions = " · ".join(str(k)+": "+str(v) for k,v in sorted((item.get("newest_by_suite") or {}).items()))
+            evidence = " · ".join(str(x) for x in (item.get("url"),item.get("sha256"),item.get("origin")) if x)
+            html += '<tr>'+"".join('<td>'+e(x)+'</td>' for x in (item.get("source"),item.get("installed"),item.get("occurrences"),versions,item.get("status"),evidence))+'</tr>'
+        html += '</tbody></table></div>'
     html += '<p>Still reported after binary upgrade: ' + e(record.get("still_reported_after_binary_upgrade_occurrences")) + ' · Still reported after '+e(version_label.lower())+' upgrade: ' + e(record.get("still_reported_after_source_upgrade_occurrences")) + ' (not verified fixed)</p>'
     html += '<p>Native inventory check: initial ' + e((record.get("original_native_inventory_check") or {}).get("package_identities")) + ' identities; final ' + e((record.get("candidate_native_inventory_check") or {}).get("package_identities")) + ' identities.</p>'
     html += '<table><thead><tr><th>Assessment</th><th>Package/advisory groups</th></tr></thead><tbody>'

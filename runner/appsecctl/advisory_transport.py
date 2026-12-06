@@ -14,7 +14,8 @@ URLS=frozenset(("https://security-tracker.debian.org/tracker/data/json",
 
 def fetch(url,path,*,max_bytes,connect_timeout,max_time):
     cna_url=re.fullmatch(r"https://cveawg\.mitre\.org/api/cve/CVE-[0-9]{4}-[0-9]{4,12}",url)
-    if (url not in URLS and not cna_url) or not 0<max_bytes<=128*1024*1024 or not 0<connect_timeout<=max_time<=120:
+    source_url=re.fullmatch(r"https://sources\.debian\.org/api/src/[a-z0-9][a-z0-9+.-]{0,127}/",url)
+    if (url not in URLS and not cna_url and not source_url) or not 0<max_bytes<=128*1024*1024 or not 0<connect_timeout<=max_time<=120:
         raise ValueError("Unapproved advisory source or transfer limits")
     args=["curl","--disable","--fail","--silent","--show-error","--proto","=https",
           "--connect-timeout",str(connect_timeout),"--max-time",str(max_time),

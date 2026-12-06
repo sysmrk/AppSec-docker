@@ -11,8 +11,12 @@ services:
     volumes:
       - ${TRIVY_CACHE_PATH:-${PWD}/trivy-cache}:/v5-trivy-cache:ro
   worker:
+    environment:
+      APPSEC_V5_ARCHIVE_REFERENCE: ${APPSEC_V5_ARCHIVE_REFERENCE:-false}
     volumes:
       - ${TRIVY_CACHE_PATH:-${PWD}/trivy-cache}:/v5-trivy-cache:ro
   image-worker:
+    environment:
+      APPSEC_V5_ARCHIVE_REFERENCE: ${APPSEC_V5_ARCHIVE_REFERENCE:-false}
     volumes:
       - ${TRIVY_CACHE_PATH:-${PWD}/trivy-cache}:/v5-trivy-cache:ro
