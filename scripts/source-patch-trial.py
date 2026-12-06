@@ -121,6 +121,8 @@ def launch(a):
     dsc=Path(a.dsc)
     if not DSC_NAME.fullmatch(dsc.name):
         raise ValueError("Invalid DSC filename")
+    if a.export_dir and not a.build:
+        raise ValueError("--export-dir requires --build")
     if a.build and not a.target_contract:
         raise ValueError("--build requires --target-contract")
     contract_mount = mount(a.target_contract,"/target-contract.json") if a.build else []
@@ -136,8 +138,15 @@ def launch(a):
          "--entrypoint","python3",a.image,"/scripts/source-patch-trial.py",
          "--inside","--dsc","/bundle/"+dsc.name,"--keyring","/keys.gpg",
          "--fingerprint",a.fingerprint,"--source",a.source,"--version",a.version,
-         "--patches","/patches",*(["--build","--target-contract","/target-contract.json"] if a.build else [])]
+         "--patches","/patches",*(["--build","--target-contract","/target-contract.json"] if a.build else []),
+         *(["--emit-binaries"] if a.export_dir else [])]
     try:
+        if a.export_dir:
+            contract=runpy.run_path(str(SCRIPTS/"source-build-target.py"))["load"](a.target_contract,a.source,a.version)
+            exporter=runpy.run_path(str(SCRIPTS/"source-binary-export.py"))
+            result=exporter["launch"](cmd,contract,a.export_dir)
+            print(json.dumps(result,indent=2))
+            return 0
         return subprocess.run(cmd,timeout=1800 if a.build else 900,check=False).returncode
     finally:
         subprocess.run(["docker","rm","-f",name],timeout=15,check=False,
@@ -151,6 +160,8 @@ def main():
     p.add_argument("--image",help="Trusted local Debian lab image immutable ID")
     p.add_argument("--build",action="store_true",help="Opt in to executing reviewed packaging code in disposable sandbox")
     p.add_argument("--target-contract",help="Required target image identity and installed binary set for --build")
+    p.add_argument("--export-dir",help="New private host quarantine directory; requires --build")
+    p.add_argument("--emit-binaries",action="store_true",help=argparse.SUPPRESS)
     p.add_argument("--inside",action="store_true",help=argparse.SUPPRESS)
     a=p.parse_args()
     if not a.inside:
@@ -159,6 +170,12 @@ def main():
         raise ValueError("Sandbox must run as unprivileged UID 65534")
     with tempfile.TemporaryDirectory(dir="/work") as tmp:
         result=trial(Path(a.dsc),Path(a.keyring),a.fingerprint,a.source,a.version,Path(a.patches),Path(tmp),build=a.build,target_contract=a.target_contract)
+        if a.emit_binaries:
+            if not a.build or result["status"]!="disposable_build_completed":
+                return 2
+            contract=runpy.run_path(str(SCRIPTS/"source-build-target.py"))["load"](a.target_contract,a.source,a.version)
+            runpy.run_path(str(SCRIPTS/"source-binary-export.py"))["emit"](sys.stdout.buffer,result,contract,Path(tmp))
+            return 0
         print(json.dumps(result,indent=2))
         return 0 if result["status"] in ("all_patches_applied","disposable_build_completed") else 2
 

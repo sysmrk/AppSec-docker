@@ -7,6 +7,7 @@ on:
       - 'scripts/verify-source-bundle.py'
       - 'scripts/source-build-gate.py'
       - 'scripts/source-build-target.py'
+      - 'scripts/source-binary-export.py'
       - 'tests/integration_v5_source_trial.sh'
       - '.github/workflows/v5-source-trial.yml'
   workflow_dispatch:

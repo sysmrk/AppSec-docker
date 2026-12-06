@@ -89,6 +89,19 @@ assert r['build']['required_output_coverage']['status']=='complete'
 assert not r['build']['binary_exported'] and r['verified_fix_count'] is None
 print('PASS disposable Debian binary package compilation')
 PY
+python3 "$root/scripts/source-patch-trial.py" --build --export-dir "$work/quarantine" --target-contract "$work/contract.json" --image "$image" --dsc "$work/bundle/lab_1.0-1.dsc" --keyring "$work/keyring.gpg" --fingerprint "$fingerprint" --source lab --version 1.0-1 --patches "$work/patches" > "$work/export.json"
+python3 - "$work/quarantine" <<'PY'
+import hashlib,json,sys,pathlib
+root=pathlib.Path(sys.argv[1])
+r=json.loads((root/'manifest.json').read_text())
+assert r['status']=='transport_integrity_verified'
+assert len(r['exported_binaries'])==2 and not r['installation_authorized']
+assert len(list(root.glob('*.deb')))==2
+for b in r['exported_binaries']:
+    p=root/b['file']
+    assert hashlib.sha256(p.read_bytes()).hexdigest()==b['sha256']
+print('PASS binary export and host-side SHA256 validation')
+PY
 printf '\n#tampered\n' >> "$work/patches/fix.patch"
 if python3 "$root/scripts/source-patch-trial.py" --image "$image" --dsc "$work/bundle/lab_1.0-1.dsc" --keyring "$work/keyring.gpg" --fingerprint "$fingerprint" --source lab --version 1.0-1 --patches "$work/patches"; then
   echo 'Tampered patch unexpectedly passed' >&2
