@@ -61,3 +61,19 @@ class NativeAPKTests(unittest.TestCase):
         with patch.object(apk,"enabled",return_value=False),patch.object(apk,"build") as build:
             self.assertEqual(apk.attempt("example",{})[1]["status"],"blocked")
             build.assert_not_called()
+
+    def test_scoped_roots_require_exact_installed_version(self):
+        from appsecctl import severity_scope
+        image="sha256:"+"a"*64
+        raw={"_appsec":{"image_id":image,"scope":severity_scope.FOCUSED},
+             "Results":[{"Class":"os-pkgs","Type":"alpine","Vulnerabilities":[
+                {"PkgName":"busybox","InstalledVersion":"1.37.0-r0","Severity":"HIGH","FixedVersion":""}]}]}
+        rows={"busybox":{"version":"1.37.0-r0"},"musl":{"version":"1.2.5-r0"}}
+        self.assertEqual(apk.focused_targets(raw,image,rows),["busybox"])
+        self.assertIn('upgrade --simulate --no-self-upgrade "$@"',apk.STAGE)
+        raw["Results"][0]["Vulnerabilities"][0]["InstalledVersion"]="1.37.0-r1"
+        with self.assertRaises(ValueError):
+            apk.focused_targets(raw,image,rows)
+        raw["Results"][0]["Vulnerabilities"][0]["Severity"]="MEDIUM"
+        with self.assertRaises(RuntimeError):
+            apk.focused_targets(raw,image,rows)
