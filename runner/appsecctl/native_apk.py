@@ -164,7 +164,11 @@ else
 fi
 printf '%s\n' /tmp/appsec-apk-output > "$work/local-repositories"
 echo "APK_STAGE: simulate transaction against frozen local index" >&2
-apk --keys-dir /tmp/appsec-apk-keys --repositories-file "$work/local-repositories" --cache-dir "$work/cache" --no-network --no-progress upgrade --simulate --no-self-upgrade "$@" > "$work/plan"
+if test "$release_format" = 3 && test "$#" -gt 0; then
+    apk --keys-dir /tmp/appsec-apk-keys --repositories-file "$work/local-repositories" --cache-dir "$work/cache" --no-network --no-progress fix --simulate --upgrade "$@" > "$work/plan"
+else
+    apk --keys-dir /tmp/appsec-apk-keys --repositories-file "$work/local-repositories" --cache-dir "$work/cache" --no-network --no-progress upgrade --simulate --no-self-upgrade "$@" > "$work/plan"
+fi
 cat "$work/plan"
 echo '@@COMPLETE'
 echo "APK_STAGE: validate transaction" >&2
@@ -279,7 +283,7 @@ def build(image,report,root=ROOT):
                 "work=$(mktemp -d); trap 'rm -rf \"$work\"' EXIT; mkdir \"$work/cache\"; "
                 "printf '%s\\n' /tmp/appsec-repository > \"$work/repositories\"; "
                 "apk --keys-dir /tmp/appsec-keys verify /tmp/appsec-repository/x86_64/*.apk; "
-                "apk --keys-dir /tmp/appsec-keys --repositories-file \"$work/repositories\" --cache-dir \"$work/cache\" --no-network upgrade --no-self-upgrade"+(" "+" ".join(targets) if focused else "")+"\n")
+                "apk --keys-dir /tmp/appsec-keys --repositories-file \"$work/repositories\" --cache-dir \"$work/cache\" --no-network "+("fix --upgrade" if focused and SUPPORTED[release][0]=="3" else "upgrade --no-self-upgrade")+(" "+" ".join(targets) if focused else "")+"\n")
             plan={"backend":"native_apk","release":release,"image_id":image,"updates":updates,"inventory":before,
                   "mirror":provider,"repository":repository,"mirror_attempts":attempts,
                   "key_policy_sha256":trust,"signed_index_sha256":hashes["APKINDEX.tar.gz"],"archives_sha256":hashes,
