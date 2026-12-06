@@ -14,15 +14,19 @@ import subprocess
 from . import fix_discovery as vendor, scan_evidence, severity_scope
 
 BUCKET = re.compile(r"debian ([0-9]+)", re.I)
+UBUNTU_BUCKET = re.compile(r"ubuntu ([0-9]+\.[0-9]+)", re.I)
 DIGEST = re.compile(r"[a-f0-9]{64}")
 
 
 def target(report):
     os = report.get("Metadata", {}).get("OS") or {}
-    release = str(os.get("Name", "")).split(".")[0]
-    matches = [t for t in report["Results"] if t.get("Class") == "os-pkgs" and t.get("Type") == "debian"]
-    if os.get("Family") != "debian" or release not in ("12", "13") or len(matches) != 1:
-        raise ValueError("V5 direct lookup supports one Debian 12/13 OS target")
+    family = os.get("Family")
+    version = str(os.get("Name", ""))
+    release = version.split(".")[0] if family == "debian" else ".".join(version.split(".")[:2])
+    matches = [t for t in report["Results"] if t.get("Class") == "os-pkgs" and t.get("Type") == family]
+    if len(matches) != 1 or not ((family == "debian" and release in ("12", "13"))
+                                 or (family == "ubuntu" and re.fullmatch(r"24\.04(?:\.[0-9]+)?", version))):
+        raise ValueError("V5 direct lookup supports Debian 12/13 and standard Ubuntu 24.04")
     return release, matches[0]
 
 
@@ -55,12 +59,17 @@ def lookup_packages(original, final):
     return sorted(packages)
 
 
-def read_db(executable, db_path, packages, expected_hash):
+def read_db(executable, db_path, packages, expected_hash, *, family="debian"):
     executable = str(Path(executable).resolve(strict=True))
     db_path = str(Path(db_path).resolve(strict=True))
     if not isinstance(expected_hash, str) or not DIGEST.fullmatch(expected_hash):
         raise ValueError("Frozen snapshot hash is required")
-    result = subprocess.run([executable, "--db", db_path, "--packages", ",".join(packages)],
+    if family not in ("debian","ubuntu"):
+        raise ValueError("Unsupported DB family")
+    args = [executable, "--db", db_path, "--packages", ",".join(packages)]
+    if family != "debian":
+        args += ["--family", family]
+    result = subprocess.run(args,
                             check=True, capture_output=True, timeout=180)
     data = json.loads(result.stdout)
     if data.get("db_schema") != 2 or data.get("db_sha256") != expected_hash or data.get("verdict") != "evidence_only":
@@ -75,8 +84,10 @@ def assess(original, final, lookup, expected_hash):
     severity_scope.validate(final)
     release, a = target(original)
     final_release, b = target(final)
-    if release != final_release:
-        raise ValueError("Debian release changed")
+    family = original["Metadata"]["OS"]["Family"]
+    if release != final_release or family != final["Metadata"]["OS"]["Family"]:
+        raise ValueError("OS release or distribution changed")
+    bucket = BUCKET if family == "debian" else UBUNTU_BUCKET
     if (not isinstance(expected_hash, str) or not DIGEST.fullmatch(expected_hash)
             or lookup.get("db_sha256") != expected_hash or lookup.get("db_schema") != 2
             or lookup.get("verdict") != "evidence_only"):
@@ -85,7 +96,7 @@ def assess(original, final, lookup, expected_hash):
     records = defaultdict(list)
     source_advisories = defaultdict(set)
     for record in lookup["records"]:
-        m = BUCKET.fullmatch(record["bucket"])
+        m = bucket.fullmatch(record["bucket"])
         if not m or not isinstance(record["raw_advisory"], dict):
             raise ValueError("Unexpected advisory record")
         records[(record["source_package"], record["advisory_id"])].append((m[1], record["raw_advisory"]))
@@ -94,14 +105,18 @@ def assess(original, final, lookup, expected_hash):
     def thresholds(source, version, advisory):
         result = []
         for rel, raw in records.get((source, advisory), []):
-            fixed = raw.get("FixedVersion") or ""
-            if fixed and (not isinstance(fixed, str) or not vendor.VERSION.fullmatch(fixed) or fixed == "0"):
+            fixed = raw.get("FixedVersion", "")
+            # Source-version thresholds are valid for standard Ubuntu and
+            # Debian records, not alternate range/architecture formats.
+            unsupported = any(raw.get(k) for k in ("Entries","Arches","OSes","AffectedVersion",
+                               "VulnerableVersions","PatchedVersions","UnaffectedVersions","Custom"))
+            if unsupported or not isinstance(fixed,str) or (fixed and (not vendor.VERSION.fullmatch(fixed) or fixed == "0")):
                 met = None
             else:
                 met = vendor.ge(version, fixed) if fixed else None
             result.append({"release": rel, "fixed_source_version": fixed,
                            "threshold_met": met, "same_release": rel == release,
-                           "raw_status": raw.get("Status")})
+                           "raw_status": raw.get("Status"),"unsupported_advisory_format":bool(unsupported)})
         return sorted(result, key=lambda x: (x["release"], str(x["fixed_source_version"])))
 
     # The reader returns package bucket coverage even for missing records.
@@ -109,7 +124,7 @@ def assess(original, final, lookup, expected_hash):
     # before claiming a negative applicability result.
     covered = set()
     for entry in lookup.get("coverage") or []:
-        m = BUCKET.fullmatch(entry.get("bucket", ""))
+        m = bucket.fullmatch(entry.get("bucket", ""))
         source = entry.get("source_package")
         if not m or m[1] != release or not entry.get("package_present"):
             continue
@@ -172,7 +187,7 @@ def assess(original, final, lookup, expected_hash):
                 row["direct_db_match"] = "no_match"
             elif same and any(t["threshold_met"] is False for t in same):
                 row["direct_db_match"] = "vulnerable_match"
-            elif same:
+            elif same and all(t["fixed_source_version"] == "" and not t["unsupported_advisory_format"] for t in same):
                 row["direct_db_match"] = "match_no_known_fix"
             # Missing advisory in the same DB that produced the initial
             # finding is an inconsistency, not evidence that a CVE is fixed.
@@ -239,7 +254,7 @@ def assess(original, final, lookup, expected_hash):
         for entry in catalog.get("packages") or []:
             available.setdefault(entry["package"].split(":")[0], []).append(
                 {**entry, "mirror": mirror.get("mirror"), "catalog_status": catalog.get("status")})
-    complete = discovery.get("all_mirrors_completed", discovery.get("status")=="completed")
+    complete = family == "debian" and discovery.get("all_mirrors_completed", discovery.get("status")=="completed")
     attempts = (fleet_plan.get("backport_trial") or {}).get("attempts") or []
     group_reviews = (fleet_plan.get("backport_trial") or {}).get("candidate_group_review") or []
     for item in package_rows:
@@ -273,6 +288,7 @@ def assess(original, final, lookup, expected_hash):
         else:
             item["upgrade_status"] = "newer_version_not_installed_review_required"
     return {"schema": "appsec.direct-db-review/v1", "db_sha256": expected_hash,
+            "os_family":family,"os_release":release,
             "package_version_review": package_rows,
             "repository_mirror_checks": discovery.get("mirror_checks", []),
             "repository_coverage_complete": bool(complete),
@@ -295,12 +311,16 @@ def assess(original, final, lookup, expected_hash):
             "verified_fix_count": None, "publication_authorized": False,
             "limitations": ["Other releases are leads, not proof of fixes.",
                             "Package identity comes from scanner inventory; signed archive and native verification are separate.",
-                            "Counts cover Debian OS findings only; full scan remains authoritative for other targets.",
+                            "Counts cover "+family+" OS findings only; full scan remains authoritative for other targets.",
                             "Missing DB records or findings are not proof of remediation."]}
 
 
 def review(original, final, executable, db_path, expected_hash):
-    lookup = read_db(executable, db_path, lookup_packages(original, final), expected_hash)
+    family = original["Metadata"]["OS"]["Family"]
+    if family == "debian":
+        lookup = read_db(executable, db_path, lookup_packages(original, final), expected_hash)
+    else:
+        lookup = read_db(executable, db_path, lookup_packages(original, final), expected_hash, family=family)
     return lookup, assess(original, final, lookup, expected_hash)
 
 def native_inventory(image):
