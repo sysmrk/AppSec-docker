@@ -7,6 +7,9 @@ services:
       # Independent overlay, when selected by the launcher, overrides this.
       APPSEC_V4_INDEPENDENT_SCAN: "false"
       APPSEC_V4_EXTERNAL_TRIAL: ${APPSEC_V4_EXTERNAL_TRIAL:-false}
+      APPSEC_V4_APK_TRIAL: ${APPSEC_V4_APK_TRIAL:-false}
+      APPSEC_V4_UBUNTU_TRIAL: ${APPSEC_V4_UBUNTU_TRIAL:-false}
+      APPSEC_V4_RPM_TRIAL: ${APPSEC_V4_RPM_TRIAL:-false}
     volumes:
       - ./fix-discovery-cache:/vendor-snapshots:ro
   worker:
