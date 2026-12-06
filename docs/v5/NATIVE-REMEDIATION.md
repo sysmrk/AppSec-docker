@@ -387,8 +387,10 @@ source companions and required dependencies can change. A scoped report is
 not comparable to a historical all-severity report. Findings without a known
 fixed version remain eligible for targeted signed repository trials.
 A finding disappearing from the severity scope is not by itself a proven fix.
-Focused native mutation currently supports Debian 12/13; other distributions
-remain scan-only under the focused V5 profile. Legacy evidence is not rewritten.
+Focused native mutation supports Debian 12/13 and opt-in Ubuntu 24.04,
+Alpine 3.22/3.23/3.24, and public supported EL9 native RPM backends.
+Distribution-specific release, architecture, root-default, repository and
+trust restrictions still apply. Legacy evidence is not rewritten.
 
 Residual review can evaluate actual installed curl, OpenSSL and NGINX versions
 even when a trial catalog is missing. The curl feed is independent of Debian
@@ -410,3 +412,40 @@ has not been verified. This pair does not silently change existing selected
 mirrors. Reachability, exact suite coverage, release freshness, TLS and Debian
 signature checks must succeed on the deployment host before use. The domestic
 profile does not fall back to international package mirrors.
+
+
+### Additional focused native backends
+
+- Ubuntu 24.04: APT simulates `--only-upgrade --no-install-recommends install`
+  for exact installed HIGH/CRITICAL roots, then re-simulates the approved
+  version-pinned transaction before downloading. The offline installer
+  verifies the exact archive set and installed inventory.
+- Alpine: APK simulates the selected installed roots against a signed frozen
+  same-release main index, stages exact signed archives, and replays the same
+  roots in a network-disabled build. The world and repository configuration
+  and all package identities outside the planned transaction must be preserved.
+- EL9: DNF marks only matching installed name/epoch/version/release/architecture
+  roots, and may accumulate compatible selected source cohorts if the complete
+  scoped transaction cannot be solved. RPM signatures and exact identities
+  are checked before the offline transaction. No arbitrary upgrade-all fallback.
+
+Set the corresponding existing opt-in flag (`APPSEC_V4_UBUNTU_TRIAL`,
+`APPSEC_V4_APK_TRIAL`, or `APPSEC_V4_RPM_TRIAL`) to enable the matching
+backend in the V5 fleet profile. Alpine and RPM still require the existing
+operator-pinned signing-key policy. Regional mirror restrictions are unchanged;
+in particular, public UBI9 and Oracle Linux lack an approved domestic mirror
+pair in the Iranian profile. FamaServer remains Debian-only.
+
+All three adapters use the configured package egress bridge. The local
+candidate gate supports the explicit V5 Trivy-only experiment when independent
+scanning is not configured; configured independent scan failure remains a
+blocker. Version-only improvements are labelled separately. New dependencies,
+removals and downgrades remain blocked for these adapters; Debian's separate
+exact dependency trial is not automatically extended to them.
+
+The direct read-only Trivy DB adapter still supports Debian only. Other
+distributions retain real before/after HIGH/CRITICAL scanner evidence and
+native installed inventory validation, not a purported Debian-style DB
+threshold verdict. CI tests native signed archive transactions with synthetic
+selection findings on real old images; these are not a full live CVE
+remediation acceptance test in the deployment's network environment.
