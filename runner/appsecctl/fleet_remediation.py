@@ -158,8 +158,9 @@ def patch(scan_id):
     if not supports(report):
         from . import native_apk, native_ubuntu, native_rpm
         if severity_scope.focused(report):
-            if native_ubuntu.supports(report) and native_ubuntu.enabled():
-                return _patch_other(scan_id,pipeline_id,source,image,report,native_ubuntu,"fleet_native_ubuntu")
+            for backend,strategy in ((native_ubuntu,"fleet_native_ubuntu"),(native_apk,"fleet_native_apk"),(native_rpm,"fleet_native_rpm")):
+                if backend.supports(report) and backend.enabled():
+                    return _patch_other(scan_id,pipeline_id,source,image,report,backend,strategy)
             raise scan_evidence.NoFixableOS("Focused native remediation not enabled for this distribution; broad upgrades disabled")
         if native_apk.supports(report):
             return _patch_other(scan_id,pipeline_id,source,image,report,native_apk,"fleet_native_apk")
