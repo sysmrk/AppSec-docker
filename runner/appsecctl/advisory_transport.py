@@ -8,7 +8,8 @@ from uuid import uuid4
 from . import apt_optimization as apt
 
 URLS=frozenset(("https://security-tracker.debian.org/tracker/data/json",
-                "https://curl.se/docs/vuln.json"))
+                "https://curl.se/docs/vuln.json",
+                "https://nginx.org/en/security_advisories.html"))
 
 
 def fetch(url,path,*,max_bytes,connect_timeout,max_time):
