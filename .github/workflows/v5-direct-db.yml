@@ -55,4 +55,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/v5-db"
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$RUNNER_TEMP/v5-db:/cache" aquasec/trivy:latest image --cache-dir /cache --no-progress --download-db-only
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$RUNNER_TEMP/v5-db:/cache" aquasec/trivy:latest image --cache-dir /cache --no-progress --download-java-db-only
-          PYTHONPATH=runner python3 tests/integration_v5_real_db.py --scanner aquasec/trivy:latest --image nginx:stable --cache "$RUNNER_TEMP/v5-db" --reader /tmp/appsec-db-query
+          sudo mkdir -p /optimization
+          docker volume create --driver local --opt type=none --opt o=bind --opt device=/optimization appsec-ci-v5-optimization
+          trap 'docker volume rm appsec-ci-v5-optimization' EXIT
+          sudo env "PATH=$PATH" PYTHONPATH=runner APPSEC_OPTIMIZATION_VOLUME=appsec-ci-v5-optimization python3 tests/integration_v5_real_db.py --scanner aquasec/trivy:latest --image nginx:stable --cache "$RUNNER_TEMP/v5-db" --reader /tmp/appsec-db-query --trial-reuse
