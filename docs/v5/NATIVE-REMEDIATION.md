@@ -443,10 +443,10 @@ blocker. Version-only improvements are labelled separately. New dependencies,
 removals and downgrades remain blocked for these adapters; Debian's separate
 exact dependency trial is not automatically extended to them.
 
-The direct read-only Trivy DB adapter still supports Debian only. Other
-distributions retain real before/after HIGH/CRITICAL scanner evidence and
-native installed inventory validation, not a purported Debian-style DB
-threshold verdict. CI tests native signed archive transactions with synthetic
+The direct read-only Trivy DB adapter supports Debian 12/13 and standard
+Ubuntu 24.04. Alpine and RPM distributions retain real before/after
+HIGH/CRITICAL scanner evidence and native installed inventory validation,
+not a purported APT-style DB threshold verdict. CI tests native signed archive transactions with synthetic
 selection findings on real old images; these are not a full live CVE
 remediation acceptance test in the deployment's network environment.
 
@@ -471,3 +471,16 @@ successful sequential trials, Trivy's expected trial scan count changes from
 2N to N+1, assuming the preceding candidate remains the next baseline.
 Actual timings and savings depend on the image, database size, storage and
 number of trials; no fixed speedup is claimed.
+
+
+### Ubuntu direct DB evidence
+
+The isolated reader selects either Debian or standard Ubuntu advisory buckets.
+Ubuntu 24.04 uses the exact source package name and dpkg source-version order,
+as in Trivy's Ubuntu OS detector. ESM namespaces are not selected. Different
+distributions or releases cannot be paired. Same-release coverage and a
+crossed applicable threshold are required; missing or unsupported advisory
+formats remain unresolved. The full native dpkg inventory must match both
+scans. Debian Security Tracker evidence is never applied to Ubuntu; an
+independent Ubuntu vendor adapter remains outstanding. The existing CI
+includes a separate real Ubuntu advisory/installed identity contract.
