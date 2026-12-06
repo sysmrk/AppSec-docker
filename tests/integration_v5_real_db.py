@@ -159,7 +159,7 @@ def main():
                 assert ident
                 adv=by_key[(ident[1],v["VulnerabilityID"])]
                 fixed=v.get("FixedVersion") or ""
-                candidates=[a.get("FixedVersion") for a in rpm.advisory_entries(adv,family,ident[3])]
+                candidates=[a.get("FixedVersion") for a in rpm.advisory_entries(adv,family,ident[3],ident[0])]
                 if fixed:
                     # Trivy normalizes RPM epoch zero; compare using native EVR.
                     possible=[x for x in candidates if isinstance(x,str) and rpm.VERSION.fullmatch(x)]
