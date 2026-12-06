@@ -615,7 +615,7 @@ def render(resource_id: str, payload: dict[str, Any]) -> str:
         + recommendation + "</section>" +
         fleet_section(original, exec_evidence) + source_correlation_section(original, patched, verified_pair) + evidence_reconciliation_section(patched, verified_pair) + direct_db_section(original, patched, verified_pair) + independent_section(a,b) + remediation_section(remediation) + plan_section(payload, verified_pair) +
         ('<section><h2>Execution diagnostics</h2>' + "".join(errors) + "</section>" if errors else "") +
-        '<section><div class="section-title"><h2>Evidence, without the clutter</h2>'
+        '<section><div class="section-title"><h2>Evidence, without the clutter</h2>' +
         ('<p>Only HIGH and CRITICAL findings are included; historical reports retain their original scope.</p></div>' if focused else '<p>Full unified finding table. All summary counts include LOW; LOW-only rows are collapsed separately.</p></div>') +
         eligibility_html + '<p>Known fix before: ' + e(initial_fixable) + ' · No known fix before: ' + e(len(initial_rows)-initial_fixable) +
         ' · Known-fix findings no longer detected: ' + e(removed_fixable if verified_pair else None) +
