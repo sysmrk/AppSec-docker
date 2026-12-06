@@ -995,14 +995,14 @@
         if(direct.status!=="observed"){
           box.appendChild(node("p","warning",direct.message||"Direct review unavailable; raw scanner results retained."));
         }else{
-          showMetrics(box,[["Initial Debian findings",direct.before_os_occurrences],
-            ["Final Trivy Debian findings",direct.after_os_occurrences],
+          showMetrics(box,[["Initial OS findings",direct.before_os_occurrences],
+            ["Final Trivy OS findings",direct.after_os_occurrences],
             ["Still reported after upgrade",direct.still_reported_after_binary_upgrade_occurrences]]);
           if(Array.isArray(direct.package_version_review)){
             showMetrics(box,[["Fixed by direct DB",direct.db_fixed_original_occurrences],
               ["Still matches initial advisories",direct.db_vulnerable_original_occurrences],
               ["Unresolved initial findings",direct.db_unknown_original_occurrences]]);
-            box.appendChild(node("p","info-note","Direct DB applicability covers the initially in-scope Debian findings. Package versions, rejected trials and unmatched evidence are in the HTML report. Raw final scanner findings are separate."));
+            box.appendChild(node("p","info-note","Direct DB applicability covers the initially in-scope OS findings. Package versions, rejected trials and unmatched evidence are in the HTML report. Raw final scanner findings are separate."));
           }
           const residual=direct.residual_review;
           if(residual?.by_reason){
@@ -1016,7 +1016,7 @@
           }else if(v?.status==="unavailable"){
             box.appendChild(node("p","warning",v.message||"Vendor evidence unavailable."));
           }
-          box.appendChild(node("p","info-note","Counts are Debian package occurrences, not unique CVEs. Advisory review does not modify Trivy totals or authorize publication. Detailed evidence is in the HTML report."));
+          box.appendChild(node("p","info-note","Counts are OS package occurrences, not unique CVEs. Advisory review does not modify Trivy totals or authorize publication. Detailed evidence is in the HTML report."));
         }
       }
       const independent=orig?.evidence?.independent_scan, independentFinal=patched?.evidence?.independent_scan, independentDiff=patched?.evidence?.independent_comparison;
