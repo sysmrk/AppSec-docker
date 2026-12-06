@@ -332,7 +332,8 @@ def direct_db_section(original, patched, verified_pair):
     if record.get("status") != "observed":
         return html + '<p>' + e(record.get("message")) + '</p></section>'
     html += '<p>Database SHA256: ' + e(record.get("db_sha256")) + '<br>Scanner image ID: ' + e(record.get("scanner_image_id")) + '</p>'
-    html += '<p>Initial Debian OS occurrences: ' + e(record.get("before_os_occurrences")) + ' · Final Debian OS occurrences: ' + e(record.get("after_os_occurrences")) + ' · Independently verified fixes: ' + e(record.get("verified_fix_count")) + ' (not established)</p>'
+    family=e(record.get("os_family","debian"))
+    html += '<p>Initial '+family+' OS occurrences: ' + e(record.get("before_os_occurrences")) + ' · Final '+family+' OS occurrences: ' + e(record.get("after_os_occurrences")) + ' · Independently verified fixes: ' + e(record.get("verified_fix_count")) + ' (not established)</p>'
     focused=severity_scope.focused((original or {}).get("raw_report"))
     if "package_version_review" in record:
         html += '<h3>All originally vulnerable packages — direct DB result</h3><p>Fixed by DB applicability: ' + e(record.get("db_fixed_original_occurrences")) + ' · Still matches (including unknown fix version): ' + e(record.get("db_vulnerable_original_occurrences")) + ' · Unresolved: ' + e(record.get("db_unknown_original_occurrences")) + '</p>'
@@ -366,7 +367,7 @@ def direct_db_section(original, patched, verified_pair):
         html += '<p>Independent vendor review unavailable: ' + e(vendor_review.get("message")) + '</p>'
     residual = record.get("residual_review") or {}
     if residual:
-        html += '<h3>Why findings remain — final occurrences</h3><p>All remaining Debian OS occurrences: ' + e(residual.get("remaining_occurrences")) + '</p>'
+        html += '<h3>Why findings remain — final occurrences</h3><p>All remaining '+family+' OS occurrences: ' + e(residual.get("remaining_occurrences")) + '</p>'
         html += '<p class="muted">Each final occurrence has one primary explanation. Cross-release thresholds and upstream leads are research evidence, not confirmed fixes. Raw scanner counts are unchanged.</p>'
         html += '<table><thead><tr><th>Reason</th><th>Occurrences</th></tr></thead><tbody>'
         for reason, count in sorted((residual.get("by_reason") or {}).items(), key=lambda x:(-x[1],x[0])):
