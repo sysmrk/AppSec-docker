@@ -333,12 +333,16 @@ def direct_db_section(original, patched, verified_pair):
         return html + '<p>' + e(record.get("message")) + '</p></section>'
     html += '<p>Database SHA256: ' + e(record.get("db_sha256")) + '<br>Scanner image ID: ' + e(record.get("scanner_image_id")) + '</p>'
     family=e(record.get("os_family","debian"))
+    rpm_scope=record.get("advisory_package_kind")=="binary_module_evr"
+    version_label="Binary EVR" if rpm_scope else "Source version"
+    package_label="Binary/module advisory key" if rpm_scope else "Source package"
+    html += '<p>Advisory key: '+e(package_label)+' · Version order: '+e(version_label)+'</p>'
     html += '<p>Initial '+family+' OS occurrences: ' + e(record.get("before_os_occurrences")) + ' · Final '+family+' OS occurrences: ' + e(record.get("after_os_occurrences")) + ' · Independently verified fixes: ' + e(record.get("verified_fix_count")) + ' (not established)</p>'
     focused=severity_scope.focused((original or {}).get("raw_report"))
     if "package_version_review" in record:
         html += '<h3>All originally vulnerable packages — direct DB result</h3><p>Fixed by DB applicability: ' + e(record.get("db_fixed_original_occurrences")) + ' · Still matches (including unknown fix version): ' + e(record.get("db_vulnerable_original_occurrences")) + ' · Unresolved: ' + e(record.get("db_unknown_original_occurrences")) + '</p>'
-        html += '<p class="muted">' + ("HIGH/CRITICAL only. " if focused else "All initial severities. ") + 'Fixed by DB means the installed source version crossed an applicable same-release threshold; not independent runtime proof. Missing or contradictory evidence remains unresolved. Raw Trivy totals are separate.</p>'
-        html += '<div class="table-scroll"><table><thead><tr><th>Package</th><th>Installed before</th><th>Installed after</th><th>Source version after</th><th>Change</th><th>Initial</th><th>Final Trivy</th><th>Fixed by DB</th><th>DB matches</th><th>Match without known fix</th><th>Unresolved</th><th>Upgrade outcome</th><th>Newer repository versions / trial details</th></tr></thead><tbody>'
+        html += '<p class="muted">' + ("HIGH/CRITICAL only. " if focused else "All initial severities. ") + 'Fixed by DB means the installed '+e(version_label.lower())+' crossed an applicable same-release threshold; not independent runtime proof. Missing or contradictory evidence remains unresolved. Raw Trivy totals are separate.</p>'
+        html += '<div class="table-scroll"><table><thead><tr><th>Package</th><th>Installed before</th><th>Installed after</th><th>'+e(version_label)+' after</th><th>Change</th><th>Initial</th><th>Final Trivy</th><th>Fixed by DB</th><th>DB matches</th><th>Match without known fix</th><th>Unresolved</th><th>Upgrade outcome</th><th>Newer repository versions / trial details</th></tr></thead><tbody>'
         for p in record["package_version_review"]:
             values = [p.get(k) for k in ("package", "before_version", "after_version", "source_version_after", "version_change", "initial_occurrences", "final_scanner_occurrences", "fixed_by_db", "db_vulnerable_match", "db_match_no_known_fix")]
             values.append(p["db_unknown"] + p["db_no_match_without_upgrade"])
@@ -373,16 +377,16 @@ def direct_db_section(original, patched, verified_pair):
         for reason, count in sorted((residual.get("by_reason") or {}).items(), key=lambda x:(-x[1],x[0])):
             html += '<tr><td>' + e(reason.replace("_"," ")) + '</td><td>' + e(count) + '</td></tr>'
         html += '</tbody></table><p>Version changes: ' + e(" · ".join(str(k)+": "+str(v) for k,v in sorted((residual.get("by_binary_change") or {}).items()))) + '</p>'
-        html += '<details><summary>Remaining findings by source package</summary><div class="table-scroll"><table><thead><tr><th>Source</th><th>Occurrences</th><th>Reason breakdown</th></tr></thead><tbody>'
+        html += '<details><summary>Remaining findings by '+e(package_label.lower())+'</summary><div class="table-scroll"><table><thead><tr><th>'+e(package_label)+'</th><th>Occurrences</th><th>Reason breakdown</th></tr></thead><tbody>'
         for source in residual.get("by_source") or []:
             html += '<tr><td>' + e(source["source"]) + '</td><td>' + e(source["occurrences"]) + '</td><td>' + e(" · ".join(k.replace("_"," ")+": "+str(v) for k,v in sorted(source["reasons"].items()))) + '</td></tr>'
         html += '</tbody></table></div></details>'
-    html += '<p>Still reported after binary upgrade: ' + e(record.get("still_reported_after_binary_upgrade_occurrences")) + ' · Still reported after source upgrade: ' + e(record.get("still_reported_after_source_upgrade_occurrences")) + ' (not verified fixed)</p>'
+    html += '<p>Still reported after binary upgrade: ' + e(record.get("still_reported_after_binary_upgrade_occurrences")) + ' · Still reported after '+e(version_label.lower())+' upgrade: ' + e(record.get("still_reported_after_source_upgrade_occurrences")) + ' (not verified fixed)</p>'
     html += '<p>Native inventory check: initial ' + e((record.get("original_native_inventory_check") or {}).get("package_identities")) + ' identities; final ' + e((record.get("candidate_native_inventory_check") or {}).get("package_identities")) + ' identities.</p>'
     html += '<table><thead><tr><th>Assessment</th><th>Package/advisory groups</th></tr></thead><tbody>'
     for status, count in sorted((record.get("assessment_counts") or {}).items()):
         html += '<tr><td>' + e(status) + '</td><td>' + e(count) + '</td></tr>'
-    html += '</tbody></table><details><summary>Before/after package and advisory evidence</summary><div class="table-scroll"><table><thead><tr><th>Package</th><th>Advisory</th><th>Installed before</th><th>Installed after</th><th>Source version after</th><th>Binary change</th><th>Occurrences before / after</th><th>DB thresholds by release</th><th>Assessment</th><th>Direct DB match</th><th>Fixed by DB</th><th>Vendor evidence</th><th>Remaining reason</th></tr></thead><tbody>'
+    html += '</tbody></table><details><summary>Before/after package and advisory evidence</summary><div class="table-scroll"><table><thead><tr><th>Package</th><th>'+e(package_label)+'</th><th>Architecture</th><th>Advisory</th><th>Installed before</th><th>Installed after</th><th>'+e(version_label)+' after</th><th>Binary change</th><th>Occurrences before / after</th><th>DB thresholds by release</th><th>Assessment</th><th>Direct DB match</th><th>Fixed by DB</th><th>Vendor evidence</th><th>Remaining reason</th></tr></thead><tbody>'
     for row in record.get("rows") or []:
         before = row.get("before_identity") or [None, None, None, None]
         after = row.get("after_identity") or [None, None, None, None]
@@ -393,7 +397,7 @@ def direct_db_section(original, patched, verified_pair):
             ve.get("fixed_source_version"), ve.get("vendor_url"), ve.get("archive_sha256"),
             ve.get("vendor_snapshot_sha256"), uv.get("feed_sha256"),
             (uv.get("advisory") or {}).get("url")) if x)
-        values = (row["package"], row["advisory_id"], before[0], after[0], after[2], row.get("binary_version_change"),
+        values = (row["package"], after[1] or before[1], after[3] or before[3], row["advisory_id"], before[0], after[0], after[2], row.get("binary_version_change"),
                   str(row["before_occurrences"]) + " / " + str(row["after_occurrences"]), thresholds, row["assessment"],
                   row.get("direct_db_match"), row.get("fixed_by_db"), detail or "—", row.get("residual_reason"))
         html += '<tr>' + "".join('<td>' + e(v) + '</td>' for v in values) + '</tr>'
