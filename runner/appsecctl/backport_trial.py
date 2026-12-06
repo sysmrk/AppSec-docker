@@ -302,10 +302,12 @@ def cleanup(candidate):
 def attempt(plan,report,catalog,stable,authorized):
     if comprehensive_v5():
         from . import trial_archive_cache
-        with trial_archive_cache.session() as cache:
+        from .optimization import comparison_session
+        with trial_archive_cache.session() as cache, comparison_session() as scans:
             started=time.monotonic()
             candidate,summary=_attempt(plan,report,catalog,stable,authorized)
-            return candidate,{**summary,"archive_reuse":cache.metrics(),"elapsed_seconds":round(time.monotonic()-started,2)}
+            return candidate,{**summary,"archive_reuse":cache.metrics(),"scan_reuse":scans.metrics(),
+                              "elapsed_seconds":round(time.monotonic()-started,2)}
     return _attempt(plan,report,catalog,stable,authorized)
 
 
