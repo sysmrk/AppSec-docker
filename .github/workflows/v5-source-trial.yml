@@ -1,0 +1,26 @@
+name: V5 isolated source patch trial
+on:
+  push:
+    branches: [develop/v5-native-remediation]
+    paths:
+      - 'scripts/source-patch-trial.py'
+      - 'scripts/verify-source-bundle.py'
+      - 'tests/integration_v5_source_trial.sh'
+      - '.github/workflows/v5-source-trial.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build trusted synthetic lab image
+        run: |
+          docker build -t appsec-ci-source-trial - <<'DOCKER'
+          FROM debian:13-slim
+          RUN apt-get update && apt-get install -y --no-install-recommends python3 dpkg-dev gpgv git xz-utils && rm -rf /var/lib/apt/lists/*
+          DOCKER
+      - name: Generate and exercise signed source fixture
+        run: bash tests/integration_v5_source_trial.sh
