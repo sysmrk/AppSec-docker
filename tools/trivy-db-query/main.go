@@ -36,6 +36,7 @@ type report struct {
  Coverage []coverage `json:"coverage"`
  Records []match `json:"records"`
  Verdict string `json:"verdict"`
+ RedHatMappings []redHatMapping `json:"redhat_mappings,omitempty"`
 }
 
 var debianBucket = regexp.MustCompile(`(?i)^debian [0-9]+$`)
@@ -45,6 +46,7 @@ var alpinePackage = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$")
 var almaBucket = regexp.MustCompile("(?i)^alma(?:linux| linux)? [0-9]+$")
 var rockyBucket = regexp.MustCompile("(?i)^rocky(?:linux| linux)? [0-9]+$")
 var oracleBucket = regexp.MustCompile("(?i)^oracle linux [0-9]+$")
+var redhatBucket = regexp.MustCompile("^Red Hat$")
 var rpmPackage = regexp.MustCompile("^(?:[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}:[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}::)?[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$")
 var packageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*$`)
 
@@ -61,6 +63,7 @@ func queryFamily(tx *bolt.Tx, packages []string, family string) ([]coverage, []m
  case "alma": matcher=almaBucket
  case "rocky": matcher=rockyBucket
  case "oracle": matcher=oracleBucket
+ case "redhat": matcher=redhatBucket
  default: return nil,nil,fmt.Errorf("unsupported distribution %q",family)
  }
  cov := []coverage{}
@@ -93,14 +96,20 @@ func run() error {
  path := flag.String("db","","path to frozen trivy.db snapshot (not live cache)")
  pkgs := flag.String("packages","","comma-separated source package names")
  family := flag.String("family","debian","advisory namespace: debian, ubuntu, alpine, alma or rocky")
+ repos := flag.String("repositories","","Red Hat content set names (comma separated)")
+ nvrs := flag.String("nvrs","","Red Hat build NVR with architecture (comma separated)")
  flag.Parse()
+ if *family!="redhat" && (*repos!="" || *nvrs!="") {return fmt.Errorf("context flags require redhat family")}
+ repoKeys,err:=contextKeys(*repos);if err!=nil{return err}
+ nvrKeys,err:=contextKeys(*nvrs);if err!=nil{return err}
+ if *family=="redhat" && len(repoKeys)+len(nvrKeys)==0 {return fmt.Errorf("Red Hat CPE context required")}
  if *path=="" || *pkgs=="" || flag.NArg()!=0 { return fmt.Errorf("provide --db and --packages") }
  seen := map[string]bool{}
  packages := []string{}
  for _, p := range strings.Split(*pkgs,",") {
   p = strings.TrimSpace(p)
   valid := packageName.MatchString(p)
-  switch *family { case "alpine": valid=alpinePackage.MatchString(p); case "alma","rocky": valid=rpmPackage.MatchString(p); case "oracle": valid=alpinePackage.MatchString(p) }
+  switch *family { case "alpine": valid=alpinePackage.MatchString(p); case "alma","rocky","redhat": valid=rpmPackage.MatchString(p); case "oracle": valid=alpinePackage.MatchString(p) }
   if !valid { return fmt.Errorf("invalid source package: %q",p) }
   if !seen[p] { seen[p]=true; packages=append(packages,p) }
  }
@@ -122,6 +131,8 @@ func run() error {
  err=db.View(func(tx *bolt.Tx) error {
   var e error
   result.Coverage,result.Records,e=queryFamily(tx,packages,*family)
+  if e!=nil{return e}
+  if *family=="redhat" {result.RedHatMappings,e=redHatMappings(tx,repoKeys,nvrKeys)}
   return e
  })
  if err!=nil { return err }
