@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+import time
 from collections import Counter
 from . import apt_optimization as apt, binary_discovery as binary, native_apt, fix_discovery as vendor
 from . import independent_scan, remediation_audit as audit, candidate_review, job_watch, version_targets, dependency_trial, dependency_review
@@ -302,8 +303,9 @@ def attempt(plan,report,catalog,stable,authorized):
     if comprehensive_v5():
         from . import trial_archive_cache
         with trial_archive_cache.session() as cache:
+            started=time.monotonic()
             candidate,summary=_attempt(plan,report,catalog,stable,authorized)
-            return candidate,{**summary,"archive_reuse":cache.metrics()}
+            return candidate,{**summary,"archive_reuse":cache.metrics(),"elapsed_seconds":round(time.monotonic()-started,2)}
     return _attempt(plan,report,catalog,stable,authorized)
 
 
@@ -336,6 +338,7 @@ def _attempt(plan,report,catalog,stable,authorized):
             if len(attempts)>=limit:
                 break
             job_watch.checkpoint()
+            started=time.monotonic()
             mirror=chosen.get("mirror",plan["mirror"])
             if mirror not in authorized:
                 candidate,result=selected,{"status":"rejected","message":"Mirror authorization revoked"}
@@ -344,7 +347,7 @@ def _attempt(plan,report,catalog,stable,authorized):
                 if comprehensive_v5():
                     trial_plan["mirror_priority"]=[m for m in plan.get("mirror_priority",[plan["mirror"]]) if m in authorized]
                 candidate,result=_attempt_one(trial_plan,report,selected,chosen)
-            attempts.append({**result,"mirror":mirror,"version_rank":chosen.get("version_rank",1),
+            attempts.append({**result,"elapsed_seconds":round(time.monotonic()-started,2),"mirror":mirror,"version_rank":chosen.get("version_rank",1),
                              "source":chosen["source"],"requested_updates":chosen.get("updates",{}),
                              "upstream_review_status":chosen.get("upstream_review_status","not_assessed")})
             attempted_sources.add(chosen["source"])
