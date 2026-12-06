@@ -395,6 +395,17 @@ def direct_db_section(original, patched, verified_pair):
         for source in residual.get("by_source") or []:
             html += '<tr><td>' + e(source["source"]) + '</td><td>' + e(source["occurrences"]) + '</td><td>' + e(" · ".join(k.replace("_"," ")+": "+str(v) for k,v in sorted(source["reasons"].items()))) + '</td></tr>'
         html += '</tbody></table></div></details>'
+    source_plan = record.get("source_remediation_plan") or {}
+    if source_plan.get("status") == "observed":
+        html += '<h3>Source-level remediation research plan</h3><p class="muted">Group residual binary occurrences by exact source version and advisory. Cross-release thresholds are patch research leads only, never install targets or verified fixes.</p>'
+        html += '<p>Mapped residual occurrences: '+e(source_plan.get("mapped_occurrences"))+' · Unmapped occurrences: '+e(source_plan.get("unmapped_occurrences"))+'</p>'
+        html += '<div class="table-scroll"><table><thead><tr><th>Source / installed version</th><th>Binary packages</th><th>Occurrences</th><th>Unique advisories</th><th>Advisories with other-release leads</th><th>Highest observed thresholds by release (partial coverage labelled)</th></tr></thead><tbody>'
+        for group in source_plan.get("groups") or []:
+            floors = " · ".join(str(k)+": "+str(val["highest_observed_threshold"])+" ("+str(val["advisories_covered"])+"/"+str(group["advisory_count"])+")" for k,val in sorted(group["release_leads"].items()))
+            html += '<tr>'+"".join('<td>'+e(x)+'</td>' for x in (group["source"]+" / "+group["installed_source_version"],", ".join(group["binary_packages"]),group["occurrences"],group["advisory_count"],group["advisories_with_other_release_leads"],floors or "—"))+'</tr>'
+            for item in group["advisories"]:
+                html += '<tr><td>'+e(item["id"])+'</td><td>'+e(", ".join(item["binary_packages"]))+'</td><td>'+e(item["occurrences"])+'</td><td colspan="3">'+e(" · ".join(item["evidence"]) or "No known applicable threshold")+'</td></tr>'
+        html += '</tbody></table></div>'
     reference = record.get("archive_reference") or {}
     if reference.get("status") not in (None, "disabled"):
         html += '<h3>Independent Debian source archive reference</h3><p class="muted">Source versions are research leads only: not signed binary availability, ABI compatibility, a mirror freshness verdict or remediation evidence. Raw counts remain unchanged.</p>'

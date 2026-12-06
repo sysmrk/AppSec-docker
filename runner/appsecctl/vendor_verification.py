@@ -254,7 +254,9 @@ def attach(review, original, execution):
                 if r["vendor_verification"]["status"] in ("upstream_fix_lead", "vendor_threshold_lead"))
     from . import archive_reference
     reference = archive_reference.review(rows, release) if severity_scope.focused(original) else {"status":"disabled"}
-    return {**review, "rows": rows, "residual_review": residual_summary(rows), "archive_reference": reference, "vendor_verification": {
+    from . import source_remediation_plan
+    source_plan = source_remediation_plan.build(rows, release, captured, trusted_tracker) if severity_scope.focused(original) else {"status":"disabled"}
+    return {**review, "rows": rows, "residual_review": residual_summary(rows), "archive_reference": reference, "source_remediation_plan": source_plan, "vendor_verification": {
         "status": "observed", "assessment_counts": dict(Counter(r["vendor_verification"]["status"] for r in rows)),
         "authenticated_tracker_snapshot": bool(trusted_tracker),
         "candidate_archive_evidence_bound": bool(bound),
