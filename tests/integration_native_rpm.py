@@ -50,6 +50,23 @@ def main():
             assert rpm.inventory(image,kind)==before
             assert not candidate["publication_authorized"]
             print("Real signed offline RPM upgrades:",kind,len(plan["updates"]))
+            backport_trial.cleanup(candidate)
+            candidate=None
+            from appsecctl import severity_scope
+            target=next((n for n in ("openssl-libs:x86_64","glibc:x86_64","bash:x86_64") if n in plan["updates"]),sorted(plan["updates"])[0])
+            pkg=before[target]
+            installed=pkg["epoch"]+":"+pkg["version"]+"-"+pkg["release"]
+            scoped={**report,"_appsec":{"image_id":image,"scope":severity_scope.FOCUSED},
+                    "Results":[{"Class":"os-pkgs","Type":family,"Vulnerabilities":[
+                        {"PkgName":pkg["name"],"InstalledVersion":installed,"Severity":"HIGH","VulnerabilityID":"CVE-2099-1111"}]}]}
+            with patch.object(rpm.audit,"verified",return_value=True):
+                candidate,plan=rpm.build(image,scoped,root)
+            assert candidate and target in plan["updates"],plan
+            assert plan["target_packages"]==[target]
+            rpm.validate_after(before,rpm.inventory(candidate["candidate_image_id"],kind),plan["updates"])
+            assert rpm.inventory(image,kind)==before
+            print("Real targeted EL9 signed offline transaction:",kind,target,len(plan["updates"]))
+
     except subprocess.CalledProcessError as exc:
         print((exc.stderr or "")[-4096:])
         raise
