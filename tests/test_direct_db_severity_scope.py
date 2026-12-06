@@ -128,5 +128,71 @@ class OpenSSLCNATests(unittest.TestCase):
         self.assertNotIn("verified_fixed",evidence)
 
 
+class AdditionalUpstreamTests(unittest.TestCase):
+    def test_real_openssl_record_shape_mixed_legacy_versions(self):
+        record=OpenSSLCNATests().record()
+        versions=record["containers"]["cna"]["affected"][0]["versions"]
+        versions.extend([{"version":"1.1.1","lessThan":"1.1.1ze","versionType":"custom","status":"affected"},
+                         {"version":"1.0.2","lessThan":"1.0.2zn","versionType":"custom","status":"affected"}])
+        self.assertIs(openssl.affected(record,CVE,(3,0,18)),True)
+        self.assertIs(openssl.affected(record,CVE,(3,0,19)),False)
+        versions.append({"version":"3.0.0","lessThan":"3.0.99","versionType":"custom","status":"affected"})
+        self.assertIsNone(openssl.affected(record,CVE,(3,0,19)))
+
+    def test_nginx_explicit_stable_branch_override_and_unknown(self):
+        from appsecctl import nginx_upstream as nginx
+        raw=b'<ul><li>Advisory<br><a>CVE-2099-1111</a><br>Not vulnerable: 1.31.9+, 1.30.7+<br>Vulnerable: 0.9.6-1.31.8</li></ul>'
+        records=nginx.parse(raw)
+        row=records[CVE]
+        self.assertIs(nginx.affected(row,(1,30,6)),True)
+        self.assertIs(nginx.affected(row,(1,30,7)),False)
+        self.assertIs(nginx.affected(row,(1,31,8)),True)
+        self.assertIs(nginx.affected(row,(1,31,9)),False)
+        self.assertIsNone(nginx.affected(row,(1,32,0)))
+        self.assertIsNone(nginx.affected(("1.30.7+","unparseable"),(1,30,7)))
+        self.assertIsNone(nginx.parse(raw+raw)[CVE])
+
+    def test_nginx_review_uses_exact_installed_source(self):
+        from appsecctl import nginx_upstream as nginx
+        review=nginx.Review()
+        row={"before_identity":("1.30.6-1","nginx","1.30.6-1","amd64"),
+             "after_identity":("1.30.7-1","nginx","1.30.7-1","amd64"),
+             "advisory_id":CVE,"after_occurrences":1,"assessment":"same_release_fix_unknown"}
+        with patch.object(review,"load",return_value=({CVE:("1.31.9+, 1.30.7+","0.9.6-1.31.8")},"a"*64,"worker_https_cache")):
+            result=review.compare(row)
+        self.assertEqual(result["advisory"]["category"],"UPSTREAM_REMEDIATION_LEAD")
+        self.assertNotIn("verified_fixed",result)
+
+    def test_curl_residual_comparison_even_without_upgrade_or_catalog(self):
+        from appsecctl import upstream_snapshot as snapshots
+        feed=[{"aliases":[CVE],"database_specific":{"package":"curl"},
+               "affected":[{"ranges":[{"type":"SEMVER","events":[{"introduced":"7.0.0"},{"fixed":"8.1.0"}]}]}]}]
+        row={"before_identity":("8.0.0-1","curl","8.0.0-1","amd64"),
+             "after_identity":("8.0.0-1","curl","8.0.0-1","amd64"),
+             "advisory_id":CVE,"after_occurrences":1,"assessment":"same_release_fix_unknown"}
+        review=snapshots.CurlResidualReview()
+        with patch.object(snapshots,"curl_feed",return_value=(b"feed",feed,"worker_https_cache")) as get:
+            self.assertEqual(review.compare(row)["advisory"]["category"],"UPSTREAM_BOTH_AFFECTED")
+            row["after_identity"]=("8.1.0-1","curl","8.1.0-1","amd64")
+            self.assertEqual(review.compare(row)["advisory"]["category"],"UPSTREAM_REMEDIATION_LEAD")
+            get.assert_called_once()
+
+    def test_famaserver_pair_retains_domestic_security(self):
+        from appsecctl import package_mirrors
+        with patch.dict("os.environ",{"APPSEC_PACKAGE_REGION":"iran"}):
+            self.assertEqual(package_mirrors.available_debian()["famaserver-iut"],
+                ("https://mirror.famaserver.com/debian","https://repo.iut.ac.ir/repo/debian-security"))
+            self.assertEqual(package_mirrors.effective_debian(["iut"]),["iut"])
+            self.assertEqual(package_mirrors.effective_debian(["famaserver-iut"]),["famaserver-iut"])
+
+    def test_full_focused_report_renders_without_lower_severity_chart(self):
+        raw=report()
+        html=consolidated_report.render("test",{"pipeline":{"requested_image":"nginx:test"},
+            "scans":[{"id":"a","phase":"original","status":"success","raw_report":raw}]})
+        self.assertIn("HIGH/CRITICAL only",html)
+        self.assertNotIn("LOW-only finding details",html)
+        self.assertNotIn("Maximum Medium",html)
+
+
 if __name__=="__main__":
     unittest.main()
