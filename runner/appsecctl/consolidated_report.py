@@ -175,6 +175,8 @@ def fleet_section(original, execution):
             for check in binary["mirror_checks"]:
                 binary_html+='<tr>'+''.join('<td>'+e(check.get(k))+'</td>' for k in ("mirror","status","version_round_count","message"))+'</tr>'
             binary_html+='</tbody></table>'
+            if len(binary["mirror_checks"])==1:
+                binary_html+='<p class="muted">Only one authorized mirror was checked. Configure additional approved mirrors in Package Mirrors to broaden coverage; no newer version here does not mean no newer version exists elsewhere.</p>'
         scope=binary.get("version_target_summary") or {}
         if scope:
             binary_html+='<p>Version discovery: '+e(scope.get("matched_vulnerable_binaries"))+' vulnerable binaries matched · '+e(scope.get("binaries_with_no_fixed_version_findings"))+' with findings lacking FixedVersion · '+e(scope.get("matched_binaries_with_signed_candidate"))+' with signed newer candidates · '+e(scope.get("unmatched_finding_occurrences"))+' unmatched occurrences. FixedVersion is not a trial prerequisite.</p>'
@@ -405,10 +407,14 @@ def direct_db_section(original, patched, verified_pair):
         thresholds = ", ".join(str(t["release"]) + ": " + str(t["fixed_source_version"] or "unknown") + (" (met)" if t["threshold_met"] is True else " (not met)" if t["threshold_met"] is False else " (unknown)") for t in row.get("thresholds") or [])
         ve = row.get("vendor_verification") or {}
         uv = ve.get("upstream") or {}
+        advisory = uv.get("advisory") or {}
+        scope_detail = "Upstream component: " + advisory["upstream_component_scope"] if advisory.get("upstream_component_scope") in ("tool","lib","both") else None
+        severity_detail = "Upstream severity: " + advisory["upstream_severity"] if advisory.get("upstream_severity") else None
+        commit_detail = "Upstream fix commits (research only): " + ", ".join(advisory["upstream_fix_commits"]) if advisory.get("upstream_fix_commits") else None
         detail = " · ".join(str(x) for x in (ve.get("status"), ve.get("reason"),
             ve.get("fixed_source_version"), ve.get("vendor_url"), ve.get("archive_sha256"),
             ve.get("vendor_snapshot_sha256"), uv.get("feed_sha256"),
-            (uv.get("advisory") or {}).get("url")) if x)
+            advisory.get("url"), scope_detail, severity_detail, commit_detail) if x)
         values = (row["package"], after[1] or before[1], after[3] or before[3], row["advisory_id"], before[0], after[0], after[2], row.get("binary_version_change"),
                   str(row["before_occurrences"]) + " / " + str(row["after_occurrences"]), thresholds, row["assessment"],
                   row.get("direct_db_match"), row.get("fixed_by_db"), detail or "—", row.get("residual_reason"))

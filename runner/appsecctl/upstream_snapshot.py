@@ -105,4 +105,5 @@ class CurlResidualReview:
                   (False,True):"UPSTREAM_NEW_EXPOSURE_LEAD",(False,False):"UPSTREAM_NEITHER_AFFECTED_REVIEW"}[(old,new)]
         return {"feed_sha256":digest,"feed_origin":origin,"upstream_before":a[1],"upstream_after":b[1],
                 "advisory":{"category":category,"original_affected":old,"candidate_affected":new,
-                            "url":"https://curl.se/docs/"+ident+".html","source":"curl official vulnerability feed"}}
+                            "url":"https://curl.se/docs/"+ident+".html","source":"curl official vulnerability feed",
+                            **upstream_curl.advisory_metadata(matches[0])}}

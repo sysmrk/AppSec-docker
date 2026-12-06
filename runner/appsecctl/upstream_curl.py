@@ -78,6 +78,31 @@ def affected(record,target):
         return True
     return None if not results or None in results else False
 
+def advisory_metadata(record):
+    """Preserve upstream component scope, severity and fix commits as research.
+    Never interpret a Git hash or component label as installed binary proof.
+    """
+    specific=record.get("database_specific")
+    specific=specific if isinstance(specific,dict) else {}
+    scope=specific.get("affects")
+    severity=specific.get("severity")
+    commits=set()
+    for block in record.get("affected") or []:
+        if not isinstance(block,dict):
+            continue
+        for ran in block.get("ranges") or []:
+            if (not isinstance(ran,dict) or ran.get("type")!="GIT"
+                    or ran.get("repo") not in ("https://github.com/curl/curl.git","https://github.com/curl/curl")):
+                continue
+            for event in ran.get("events") or []:
+                fixed=event.get("fixed") if isinstance(event,dict) else None
+                if isinstance(fixed,str) and re.fullmatch(r"[0-9a-f]{40}",fixed):
+                    commits.add(fixed)
+    return {"upstream_component_scope":scope if scope in ("tool","lib","both") else None,
+            "upstream_severity":severity if isinstance(severity,str) and severity.lower() in ("low","medium","high","critical") else None,
+            "upstream_fix_commits":sorted(commits)[:32]}
+
+
 def audit(report,feed,original,candidate,*,focused=False):
     old,new=version(original),version(candidate)
     if new<=old:
@@ -124,7 +149,7 @@ def audit(report,feed,original,candidate,*,focused=False):
             category="UPSTREAM_NEITHER_AFFECTED_REVIEW"
         return {"category":category,"original_affected":a,"candidate_affected":b,
                 "advisory_id":item.get("id"),"modified":item.get("modified"),
-                "upstream_severity":(item.get("database_specific") or {}).get("severity"),
+                **advisory_metadata(item),
                 "url":"https://curl.se/docs/"+ident+".html"}
     result=[{**r,"upstream":compare(r["id"])} for r in rows]
     original_ids={r["id"] for r in rows}
