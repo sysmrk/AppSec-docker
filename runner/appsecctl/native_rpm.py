@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from uuid import uuid4
 from . import approved_binaries as ab, apt_optimization as apt, native_apt
-from . import backport_trial, independent_scan, remediation_audit as audit, job_watch
+from . import backport_trial, independent_scan, remediation_audit as audit, job_watch, severity_scope
 from .workflow_control import StopRequested
 
 ROOT=Path("/vendor-snapshots")
@@ -83,11 +83,36 @@ rpm -qa --qf "$2"
 ''',[kind,QUERY])
     return parse_inventory(out)
 
+def focused_targets(report,image,rows):
+    if report["_appsec"]["image_id"]!=image:
+        raise ValueError("RPM report identity mismatch")
+    severity_scope.validate(report)
+    family=report["Metadata"]["OS"]["Family"]
+    targets=[t for t in report["Results"] if t.get("Class")=="os-pkgs" and t.get("Type")==family]
+    if len(targets)!=1:
+        raise ValueError("Expected one RPM OS target")
+    selected=set()
+    for finding in targets[0].get("Vulnerabilities") or []:
+        name=finding["PkgName"]
+        matches=[(key,v) for key,v in rows.items() if v["name"]==name and v["architecture"] in ("x86_64","noarch")]
+        version=finding["InstalledVersion"]
+        matches=[(key,v) for key,v in matches if version==v["epoch"]+":"+v["version"]+"-"+v["release"]
+                 or (v["epoch"]=="0" and version==v["version"]+"-"+v["release"])]
+        if len(matches)!=1 or not TOKEN.fullmatch(name) or name=="gpg-pubkey":
+            raise ValueError("Unmatched HIGH/CRITICAL RPM package identity")
+        key,v=matches[0]
+        selected.add(key)
+    if not selected:
+        raise audit.scan_evidence.NoFixableOS("No HIGH/CRITICAL RPM OS targets")
+    return sorted(selected)
+
+
 # Run inside the trusted disposable target only. DNF4 resolves the complete
 # transaction using official same-major repos. RPM labelCompare is authoritative.
 STAGE=r'''
 import dnf, rpm, os, sys, shutil, json, subprocess
-kind, url1, url2 = sys.argv[1:]
+kind, url1, url2, *targets = sys.argv[1:]
+requested=set(targets)
 output="/tmp/appsec-rpm-output"
 if os.path.exists(output): raise RuntimeError("Stage path exists")
 os.mkdir(output)
@@ -134,25 +159,37 @@ with dnf.Base() as b:
         if set(old)!=set(new) or len(new)>128 or sum(p.downloadsize for p in install)>512*1024*1024:
             raise UnsafeClosure("RPM transaction closure or size invalid")
         return install,old
+    available=list(b.sack.query().upgrades())
+    def key(p):
+        return p.name+":"+p.arch
+    def mark(names):
+        for name in sorted(names):
+            n,a=name.rsplit(":",1)
+            b.upgrade(n+"."+a)
     try:
-        b.upgrade_all()
+        if requested:
+            mark({key(p) for p in available if key(p) in requested})
+        else:
+            b.upgrade_all()
         b.resolve(allow_erasing=False)
         install,old=closure()
-        scope="all"
-    except (UnsafeClosure,dnf.exceptions.DepsolveError):
+        scope="critical_high_and_required_dependencies" if requested else "all"
+    except (UnsafeClosure,dnf.exceptions.DepsolveError,dnf.exceptions.MarkingError):
         # A full transaction can require new dependencies. Try bounded
         # source cohorts, accumulating only closures which remain safe.
         # No dependency or signature checks are relaxed.
         groups={}
-        for p in b.sack.query().upgrades():
-            groups.setdefault(p.source_name or p.name,set()).add(p.name)
+        for p in available:
+            if requested and key(p) not in requested:
+                continue
+            groups.setdefault(p.source_name or p.name,set()).add(key(p))
         ranked=sorted(groups,key=lambda n:(-len(groups[n]),n))
         selected=set()
-        for group in ranked[:16]:
+        for group in (ranked if requested else ranked[:16]):
             trial=selected|groups[group]
             b.reset(goal=True)
             try:
-                for name in sorted(trial): b.upgrade(name)
+                mark(trial)
                 b.resolve(allow_erasing=False)
                 chosen,_=closure()
                 if chosen: selected=trial
@@ -161,10 +198,10 @@ with dnf.Base() as b:
         if not selected:
             raise RuntimeError("No verified exact RPM upgrade closure in bounded source cohort review")
         b.reset(goal=True)
-        for name in sorted(selected): b.upgrade(name)
+        mark(selected)
         b.resolve(allow_erasing=False)
         install,old=closure()
-        scope="bounded_source_cohort_subset"
+        scope="critical_high_source_cohort_subset" if requested else "bounded_source_cohort_subset"
     print("@@SCOPE "+scope)
     if install:
         b.download_packages(install)
@@ -218,7 +255,9 @@ def parse_plan(output,before):
         updates[name]={"before":f'{a["epoch"]}:{a["version"]}-{a["release"]}',"after":f'{b["epoch"]}:{b["version"]}-{b["release"]}',"identity":b,"filename":filename,"repo":row["repo"]}
     return updates
 
-def stage(image,kind,dest,before,*,repositories=None):
+def stage(image,kind,dest,before,*,repositories=None,targets=None):
+    if targets is not None and (not targets or any(n not in before or not TOKEN.fullmatch(before[n]["name"]) or before[n]["architecture"] not in ("x86_64","noarch") for n in targets)):
+        raise ValueError("Invalid RPM package roots")
     allowed=apt.package_mirrors.rpm(kind,REPOS[kind])
     repositories=repositories or next(iter(allowed.values()))
     if repositories not in allowed.values():
@@ -229,18 +268,20 @@ set -eu
 . /etc/os-release
 test "$ID" = "$1"
 test "${VERSION_ID%%.*}" = 9
-exec /usr/bin/python3 -c "$4" "$1" "$2" "$3"
+kind="$1"; main="$2"; app="$3"; program="$4"; shift 4
+exec /usr/bin/python3 -c "$program" "$kind" "$main" "$app" "$@"
 '''
     try:
-        apt.run(["docker","create","--name",name,"--pull=never","--user","0:0",
+        apt.run(["docker","create","--name",name,"--pull=never","--network",apt.package_network(),"--user","0:0",
                  "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","2g",
-                 "--entrypoint","/bin/sh",image,"-ec",script,"stage",kind,*repositories,STAGE],60)
+                 "--entrypoint","/bin/sh",image,"-ec",script,"stage",kind,*repositories,STAGE,*(targets or [])],60)
         output=apt.run(["docker","start","-a",name],600)
         if apt.run(["docker","inspect","--format","{{.State.ExitCode}}",name]).strip()!="0":
             raise ValueError("RPM staging failed")
         updates=parse_plan(output,before)
         scopes=[x.split(" ",1)[1] for x in output.splitlines() if x.startswith("@@SCOPE ")]
-        if len(scopes)!=1 or scopes[0] not in ("all","bounded_source_cohort_subset"):
+        allowed_scopes=("critical_high_and_required_dependencies","critical_high_source_cohort_subset") if targets is not None else ("all","bounded_source_cohort_subset")
+        if len(scopes)!=1 or scopes[0] not in allowed_scopes:
             raise ValueError("RPM solver scope missing")
         if updates:
             apt.run(["docker","cp",name+":/tmp/appsec-rpm-output/.",str(dest)],180)
@@ -296,6 +337,8 @@ def build(image,report,root=ROOT):
         raise ValueError("Only full public UBI9 images supported; entitled RHEL is not UBI")
     trust,keys=policy(kind,root)
     before=inventory(image,kind)
+    focused=severity_scope.focused(report)
+    targets=focused_targets(report,image,before) if focused else None
     uid=uuid4().hex;tag="appsec-lab/rpm-base:"+uid;output="appsec-lab/rpm-upgraded:"+uid
     accepted=False
     try:
@@ -304,10 +347,10 @@ def build(image,report,root=ROOT):
             rpms=ctx/"archives";rpms.mkdir()
             job_watch.emit("rpm_plan")
             staged,provider,repositories,attempts=apt.package_mirrors.try_ordered(
-                apt.package_mirrors.rpm(kind,REPOS[kind]),lambda name,urls:stage(image,kind,rpms,before,repositories=urls))
+                apt.package_mirrors.rpm(kind,REPOS[kind]),lambda name,urls:stage(image,kind,rpms,before,repositories=urls,targets=targets))
             updates,scope=staged
             if not updates:
-                return None,{"backend":"native_rpm","status":"no_updates","distribution":kind,"mirror":provider,"repositories":repositories,"mirror_attempts":attempts,"publication_authorized":False}
+                return None,{"backend":"native_rpm","status":"no_updates","distribution":kind,"target_packages":targets,"mirror":provider,"repositories":repositories,"mirror_attempts":attempts,"publication_authorized":False}
             archive_hashes=hashes(rpms,updates)
             keydir=ctx/"keys";keydir.mkdir()
             for n,data in keys.items(): (keydir/n).write_bytes(data)
@@ -330,6 +373,8 @@ def build(image,report,root=ROOT):
                 "rpm -U --test /tmp/appsec-rpm-archives/*.rpm; rpm -U /tmp/appsec-rpm-archives/*.rpm\n")
             data={"backend":"native_rpm","distribution":kind,"release":"9","image_id":image,"updates":updates,
                   "key_policy_sha256":trust,"archives_sha256":archive_hashes,"repositories":repositories,"mirror":provider,"mirror_attempts":attempts,"selection_scope":scope,"publication_authorized":False}
+            if focused:
+                data.update(target_packages=targets,unchanged_target_packages=sorted(set(targets)-set(updates)))
             data["plan_sha256"]=apt.plan_digest(data)
             if policy(kind,root)[0]!=trust: raise ValueError("RPM trust changed")
             apt.run(["docker","tag",image,tag])
@@ -357,7 +402,9 @@ def build(image,report,root=ROOT):
         if not accepted: subprocess.run(["docker","image","rm",output],check=False,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 def attempt(image,report):
-    if not enabled() or not independent_scan.enabled():
+    focused=severity_scope.focused(report)
+    trivy_only=focused and backport_trial.v5_trivy_only()
+    if not enabled() or (not independent_scan.enabled() and not trivy_only):
         return None,{"status":"blocked","backend":"native_rpm","message":"RPM trial and independent scan must be enabled","publication_authorized":False}
     candidate=None
     accepted=False
@@ -366,13 +413,15 @@ def attempt(image,report):
         if not candidate: return None,data
         from .optimization import offline_compare
         reports,hashes,scanner=offline_compare([image,candidate["candidate_image_id"]],report["_appsec"]["scanner_image"])
-        a,_,_=independent_scan.scan(image,reports[0]["raw_report"])
-        b,_,_=independent_scan.scan(candidate["candidate_image_id"],reports[1]["raw_report"])
-        result=backport_trial.gate(reports,a,b)
+        a,b={},{}
+        if not trivy_only:
+            a,_,_=independent_scan.scan(image,reports[0]["raw_report"])
+            b,_,_=independent_scan.scan(candidate["candidate_image_id"],reports[1]["raw_report"])
+        result=backport_trial.gate(reports,a,b,allow_version_only=focused,trivy_only=trivy_only)
         result.update(trivy_db_files_sha256=hashes,trivy_image_id=scanner,independent_db_files_sha256=a.get("db_files_sha256"))
         data.update(status=result["status"],validation=result)
         job_watch.checkpoint()
-        if result["status"]=="selected_local_candidate":
+        if result["status"]=="selected_local_candidate" or (focused and result["status"]=="selected_local_version_only"):
             accepted=True
             return candidate,data
         return None,data
