@@ -20,6 +20,7 @@ def main():
     p.add_argument("--reader", type=Path, required=True)
     p.add_argument("--trial-reuse", action="store_true", help="Exercise worker comparison session with prepared /optimization volume")
     p.add_argument("--ubuntu", help="Preloaded old standard Ubuntu 24.04 fixture")
+    p.add_argument("--alpine", action="append", default=[], help="Preloaded old Alpine fixture (repeatable)")
     args = p.parse_args()
     scanner = scan_evidence.local_image_id(args.scanner)
     image = scan_evidence.local_image_id(args.image)
@@ -108,6 +109,35 @@ def main():
             assert checked>0
             assert benchmark.snapshot_manifest(frozen)==hashes
             print("PASS real Ubuntu 24.04 direct DB contract:",native["package_identities"],"package identities;",checked,"in-scope advisory matches")
+        for i,ref in enumerate(args.alpine):
+            from appsecctl import alpine_db_identity as apk
+            iid=scan_evidence.local_image_id(ref)
+            with patch.dict("os.environ",{"APPSEC_V5_NATIVE_TEST":"true","APPSEC_V4_FLEET_TEST":"true"}):
+                raw=benchmark.scan_one(ref,iid,scanner,frozen,hashes,output,"alpine-"+str(i),900)["raw_report"]
+            native=review.verify_inventory(raw)
+            release,target=review.target(raw)
+            packages=review.lookup_packages(raw,raw)
+            db=review.read_db(args.reader,frozen/"db/trivy.db",packages,hashes["db/trivy.db"],family="alpine")
+            assert {r["source_package"] for r in db["coverage"] if r["bucket"].lower()=="alpine "+release}==set(packages)
+            assert db["records"] and all(r["bucket"].lower().startswith("alpine ") for r in db["records"])
+            index=apk.package_index(target)
+            by_key={(r["source_package"],r["advisory_id"]):r["raw_advisory"] for r in db["records"] if r["bucket"].lower()=="alpine "+release}
+            pairs=[]
+            for v in target.get("Vulnerabilities") or []:
+                ident=review.identity(index,v["PkgName"],v["InstalledVersion"],family="alpine")
+                assert ident
+                adv=by_key[(ident[1],v["VulnerabilityID"])]
+                fixed=adv.get("FixedVersion","")
+                assert fixed==(v.get("FixedVersion") or "")
+                if fixed:
+                    pairs.append((ident[2],fixed))
+            assert pairs
+            ge=apk.comparison(iid,pairs+[("1.0-r10","1.0-r2"),("1.0-r2","1.0-r10")])
+            assert ge("1.0-r10","1.0-r2") and not ge("1.0-r2","1.0-r10")
+            assert all(not ge(a,b) for a,b in pairs)
+            assert benchmark.snapshot_manifest(frozen)==hashes
+            print("PASS real Alpine direct DB contract:",release,native["package_identities"],"package identities;",len(pairs),"in-scope threshold matches")
+
 
 
 
