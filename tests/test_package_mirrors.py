@@ -6,13 +6,14 @@ from appsecctl import package_mirrors as m
 class PackageMirrorTests(unittest.TestCase):
     def test_domestic_order_and_legacy_settings(self):
         with patch.dict("os.environ",{"APPSEC_PACKAGE_REGION":"iran"}):
-            self.assertEqual(list(m.available_debian()),["arvan","mobinhost","iut","iranserver"])
+            self.assertEqual(list(m.available_debian()),["arvan","mobinhost","iut","iranserver","famaserver-iut"])
             self.assertEqual(m.effective_debian(["tuna"]),list(m.DEBIAN_IRAN))
             self.assertEqual(m.effective_debian([]),[])
             self.assertEqual(m.effective_debian(["iut","arvan"]),["iut","arvan"])
             with self.assertRaises(ValueError):
                 m.require_debian("debian")
-            self.assertEqual(list(m.ubuntu()),list(m.DEBIAN_IRAN))
+            self.assertEqual(list(m.ubuntu()),["arvan","mobinhost","iut","iranserver"])
+            self.assertNotIn("famaserver-iut",m.ubuntu())
             self.assertEqual(list(m.alpine()),["mobinhost","iut","arvan"])
             for kind in ("rhel","ol"):
                 with self.assertRaises(ValueError):
