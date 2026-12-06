@@ -30,3 +30,21 @@ class RPMTests(unittest.TestCase):
         with patch.object(r,"enabled",return_value=False),patch.object(r,"build") as build:
             self.assertEqual(r.attempt("image",{})[1]["status"],"blocked")
             build.assert_not_called()
+
+    def test_scoped_roots_require_exact_epoch_version_and_architecture(self):
+        from appsecctl import severity_scope
+        image="sha256:"+"a"*64
+        raw={"Metadata":{"OS":{"Family":"rocky","Name":"9"}},
+             "_appsec":{"image_id":image,"scope":severity_scope.FOCUSED},
+             "Results":[{"Class":"os-pkgs","Type":"rocky","Vulnerabilities":[
+                {"PkgName":"openssl-libs","InstalledVersion":"1:3.0.7-1.el9","Severity":"CRITICAL","FixedVersion":""}]}]}
+        rows=r.parse_inventory("openssl-libs\t1\t3.0.7\t1.el9\tx86_64\nbash\t0\t5.1\t1.el9\tx86_64")
+        self.assertEqual(r.focused_targets(raw,image,rows),["openssl-libs:x86_64"])
+        raw["Results"][0]["Vulnerabilities"][0]["InstalledVersion"]="3.0.7-1.el9"
+        with self.assertRaises(ValueError):
+            r.focused_targets(raw,image,rows)
+        raw["Results"][0]["Vulnerabilities"][0].update(PkgName="bash",InstalledVersion="5.1-1.el9")
+        self.assertEqual(r.focused_targets(raw,image,rows),["bash:x86_64"])
+        raw["Results"][0]["Vulnerabilities"][0]["Severity"]="UNKNOWN"
+        with self.assertRaises(RuntimeError):
+            r.focused_targets(raw,image,rows)
