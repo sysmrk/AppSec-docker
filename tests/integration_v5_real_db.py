@@ -148,6 +148,43 @@ def main():
             family=raw["Metadata"]["OS"]["Family"]
             assert family in rpm.FAMILIES and release=="9"
             packages=review.lookup_packages(raw,raw)
+            if family=="redhat":
+                from appsecctl import redhat_db_context as rh
+                contexts=rh.contexts(target)
+                repos,nvrs=rh.requested(contexts,contexts,packages)
+                evidence=review.read_db(args.reader,frozen/"db/trivy.db",packages,hashes["db/trivy.db"],
+                                        family=family,repositories=repos,nvrs=nvrs)
+                db=rh.normalize(evidence,contexts,contexts,packages)
+                by_key={(r["source_package"],r["advisory_id"]):r["raw_advisory"] for r in db["records"]}
+                unresolved={r["package_key"] for r in db["redhat_context_review"] if r["status"]=="unresolved_context"}
+                index=rpm.package_index(target)
+                checks=[]
+                pairs=[]
+                skipped=0
+                for v in target.get("Vulnerabilities") or []:
+                    ident=review.identity(index,v["PkgName"],v["InstalledVersion"],family=family)
+                    assert ident
+                    if ident[1] in unresolved:
+                        skipped+=1
+                        continue
+                    adv=by_key[(ident[1],v["VulnerabilityID"])]
+                    fixed=v.get("FixedVersion") or ""
+                    entries=rpm.advisory_entries(adv,family,ident[3],ident[0])
+                    if fixed:
+                        possible=[a["FixedVersion"] for a in entries if isinstance(a.get("FixedVersion"),str) and rpm.VERSION.fullmatch(a["FixedVersion"])]
+                        assert possible
+                        checks.append((fixed,possible))
+                        pairs.append((ident[0],fixed))
+                    else:
+                        assert any(a.get("FixedVersion","")=="" for a in entries)
+                assert pairs, "No mapped Red Hat threshold could be validated"
+                extra=[p for fixed,possible in checks for x in possible for p in ((fixed,x),(x,fixed))]
+                ge=rpm.comparison(iid,pairs+extra)
+                assert all(any(ge(x,fixed) and ge(fixed,x) for x in possible) for fixed,possible in checks)
+                assert all(not ge(a,b) for a,b in pairs)
+                assert benchmark.snapshot_manifest(frozen)==hashes
+                print("PASS real Red Hat direct DB context contract:",native["package_identities"],"package identities;",len(pairs),"threshold matches;",skipped,"unmapped occurrences")
+                continue
             db=review.read_db(args.reader,frozen/"db/trivy.db",packages,hashes["db/trivy.db"],family=family)
             assert {r["source_package"] for r in db["coverage"] if review.RPM_BUCKETS[family].fullmatch(r["bucket"]) and review.RPM_BUCKETS[family].fullmatch(r["bucket"])[1]==release}==set(packages)
             index=rpm.package_index(target)
