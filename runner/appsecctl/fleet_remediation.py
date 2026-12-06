@@ -144,7 +144,7 @@ def patch(scan_id):
         if severity_scope.enabled() and not severity_scope.focused(report):
             raise RuntimeError("SCAN_EVIDENCE_INVALID: Start a new HIGH/CRITICAL scan; historical all-severity scan cannot be patched in V5")
         if severity_scope.focused(report) and not eligibility["eligible"] and eligibility["code"]=="NO_FIXABLE_OS":
-            raise scan_evidence.NoFixableOS("No HIGH/CRITICAL OS findings in scope")
+            raise scan_evidence.NoFixableOS(eligibility["message"])
         image=report["_appsec"]["image_id"]
         source=scan["image_ref"]
         if scan_evidence.local_image_id(source)!=image:
@@ -156,9 +156,11 @@ def patch(scan_id):
             db.attach_scan_to_pipeline(conn,scan_id,pipeline_id)
         pipeline_id=str(pipeline_id)
     if not supports(report):
-        if severity_scope.focused(report):
-            raise scan_evidence.NoFixableOS("Focused native package remediation currently supports Debian 12/13; broad upgrades disabled for other distributions")
         from . import native_apk, native_ubuntu, native_rpm
+        if severity_scope.focused(report):
+            if native_ubuntu.supports(report) and native_ubuntu.enabled():
+                return _patch_other(scan_id,pipeline_id,source,image,report,native_ubuntu,"fleet_native_ubuntu")
+            raise scan_evidence.NoFixableOS("Focused native remediation not enabled for this distribution; broad upgrades disabled")
         if native_apk.supports(report):
             return _patch_other(scan_id,pipeline_id,source,image,report,native_apk,"fleet_native_apk")
         if native_ubuntu.supports(report):
