@@ -299,6 +299,15 @@ def cleanup(candidate):
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 def attempt(plan,report,catalog,stable,authorized):
+    if comprehensive_v5():
+        from . import trial_archive_cache
+        with trial_archive_cache.session() as cache:
+            candidate,summary=_attempt(plan,report,catalog,stable,authorized)
+            return candidate,{**summary,"archive_reuse":cache.metrics()}
+    return _attempt(plan,report,catalog,stable,authorized)
+
+
+def _attempt(plan,report,catalog,stable,authorized):
     if not enabled() and not comprehensive_v5():
         return stable,{"status":"disabled"}
     if not independent_scan.enabled() and not v5_trivy_only():
@@ -444,6 +453,8 @@ mkdir -p /tmp/appsec-download
 cd /tmp/appsec-download
 apt-get download "$@"
 '''
+    from . import trial_archive_cache
+    cache=trial_archive_cache.CURRENT.get()
     dest=Path(dest)
     hashes={}
     for mirror in authorized:
@@ -454,7 +465,31 @@ apt-get download "$@"
         job_watch.checkpoint()
         with tempfile.TemporaryDirectory(prefix="appsec-mirror-",dir=dest.parent) as tmp:
             directory=Path(tmp)
-            downloaded=native_apt.download(image,mirror,group,directory,script=script)
+            if cache is None:
+                downloaded=native_apt.download(image,mirror,group,directory,script=script)
+            else:
+                downloaded={}
+                missing={}
+                for n,u in group.items():
+                    key=cache.key(image,release,mirror,n,u,pins[n])
+                    restored=cache.restore(key,directory)
+                    if restored:
+                        filename,digest=restored
+                        downloaded[filename]=digest
+                    else:
+                        missing[n]=u
+                if missing:
+                    with tempfile.TemporaryDirectory(prefix="appsec-missing-",dir=dest.parent) as new:
+                        fresh=Path(new)
+                        fresh_hashes=native_apt.download(image,mirror,missing,fresh,script=script)
+                        records=apt_provenance.archive_manifest(fresh,missing,fresh_hashes,apt.run,{n:pins[n] for n in missing})
+                        for n,row in records.items():
+                            file=fresh/row["archive_filename"]
+                            cache.remember(cache.key(image,release,mirror,n,missing[n],pins[n]),file)
+                            if (directory/file.name).exists():
+                                raise ValueError("Duplicate cached/downloaded archive filename")
+                            file.rename(directory/file.name)
+                        downloaded.update(fresh_hashes)
             apt_provenance.archive_manifest(directory,group,downloaded,apt.run,{n:pins[n] for n in group})
             for file in directory.iterdir():
                 target=dest/file.name
