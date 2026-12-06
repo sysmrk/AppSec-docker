@@ -164,6 +164,15 @@ def attach(review, original, execution):
     """Annotate grouped findings, preserve all raw totals and policy inputs."""
     if review.get("status") != "observed":
         return review
+    if original["Metadata"]["OS"]["Family"]!="debian":
+        # Never interpret Ubuntu package evidence using Debian suite/tracker rules.
+        rows=[]
+        for row in review.get("rows") or []:
+            evidence={"status":"unverified","reason":"Independent Ubuntu vendor adapter not yet available"}
+            rows.append({**row,"vendor_verification":evidence,
+                         "residual_reason":residual_reason(row,evidence,{}) if row.get("after_occurrences") else None})
+        return {**review,"rows":rows,"residual_review":residual_summary(rows),
+                "vendor_verification":{"status":"unavailable","message":"Independent Ubuntu vendor verification not yet available; direct DB evidence retained"}}
     release = str(original["Metadata"]["OS"]["Name"]).split(".")[0]
     discovery = (original.get("_appsec") or {}).get("fix_discovery") or {}
     captured = original_vendor_records(discovery)
