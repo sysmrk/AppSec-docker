@@ -282,7 +282,7 @@ def build(image,report,root=ROOT):
                 "set -eu; sha256sum -c /tmp/appsec-checksums; "
                 "work=$(mktemp -d); trap 'rm -rf \"$work\"' EXIT; mkdir \"$work/cache\"; "
                 "printf '%s\\n' /tmp/appsec-repository > \"$work/repositories\"; "
-                "apk --keys-dir /tmp/appsec-keys verify /tmp/appsec-repository/x86_64/*.apk; "
+                "apk --keys-dir /tmp/appsec-keys verify /tmp/appsec-repository/x86_64/*.apk; "+
                 ("cp /etc/apk/world \"$work/original-world\"; " if focused and SUPPORTED[release][0]=="3" else "")+
                 "apk --keys-dir /tmp/appsec-keys --repositories-file \"$work/repositories\" --cache-dir \"$work/cache\" --no-network "+("add --upgrade" if focused and SUPPORTED[release][0]=="3" else "upgrade --no-self-upgrade")+(" "+" ".join(targets) if focused else "")+
                 ("; cat \"$work/original-world\" > /etc/apk/world" if focused and SUPPORTED[release][0]=="3" else "")+"\n")
