@@ -406,6 +406,19 @@ def direct_db_section(original, patched, verified_pair):
             for item in group["advisories"]:
                 html += '<tr><td>'+e(item["id"])+'</td><td>'+e(", ".join(item["binary_packages"]))+'</td><td>'+e(item["occurrences"])+'</td><td colspan="3">'+e(" · ".join(item["evidence"]) or "No known applicable threshold")+'</td></tr>'
         html += '</tbody></table></div>'
+    contracts = record.get("source_build_contracts") or {}
+    if contracts.get("status") in ("observed","partial"):
+        html += '<h3>Source build targets from verified image inventory</h3><p class="muted">All installed sibling binaries of each residual source version are required, including binaries with no findings. These are research contracts, not build or installation authorization.</p>'
+        html += '<p>Target image: '+e(contracts.get("target_image_id"))+' · Platform: '+e(contracts.get("platform"))+' · Prepared contracts: '+e(len(contracts.get("contracts") or []))+' · Blocked sources: '+e(len(contracts.get("blocked") or []))+'</p>'
+        html += '<details><summary>Required binary outputs</summary><div class="table-scroll"><table><thead><tr><th>Source / installed version</th><th>Required binary package identities</th></tr></thead><tbody>'
+        for item in contracts.get("contracts") or []:
+            required = ", ".join(x["package"]+":"+x["architecture"] for x in item["required_binaries"])
+            html += '<tr><td>'+e(item["source"]+" / "+item["source_version"])+'</td><td>'+e(required)+'</td></tr>'
+        for item in contracts.get("blocked") or []:
+            html += '<tr><td>'+e(item["source"])+'</td><td>'+e(item["reason"])+'</td></tr>'
+        html += '</tbody></table></div></details>'
+    elif contracts:
+        html += '<p>Source build contract unavailable: '+e(contracts.get("reason"))+'</p>'
     reference = record.get("archive_reference") or {}
     if reference.get("status") not in (None, "disabled"):
         html += '<h3>Independent Debian source archive reference</h3><p class="muted">Source versions are research leads only: not signed binary availability, ABI compatibility, a mirror freshness verdict or remediation evidence. Raw counts remain unchanged.</p>'

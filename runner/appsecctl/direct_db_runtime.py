@@ -105,7 +105,9 @@ def compare(original, patched):
         before_native = review.verify_inventory(a)
         after_native = review.verify_inventory(b)
         _, result = review.review(a, b, reader_path(), root / "trivy.db", expected["db_sha256"])
-    return {**result, "status": "observed", "snapshot_scope": "identical_pre_post_scan_db_hashes",
+    from . import source_build_contracts
+    contracts = source_build_contracts.from_verified_report(b, result, after_native)
+    return {**result, "source_build_contracts": contracts, "status": "observed", "snapshot_scope": "identical_pre_post_scan_db_hashes",
             "scanner_image_id": ea["scanner_image_id"],
             "original_native_inventory_check": before_native,
             "candidate_native_inventory_check": after_native}
