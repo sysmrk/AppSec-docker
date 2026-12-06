@@ -5,7 +5,7 @@ import subprocess
 from uuid import uuid4
 from pathlib import Path
 from . import apt_optimization as apt, native_apt, remediation_audit as audit
-from . import backport_trial, independent_scan, job_watch
+from . import backport_trial, independent_scan, job_watch, severity_scope
 from .workflow_control import StopRequested
 
 MIRROR="ubuntu-official"
@@ -53,6 +53,7 @@ export APT_CONFIG="$work/apt.conf"
 apt-get update >&2
 '''
 PLAN=PREFIX+'apt-get -s --no-remove upgrade\n'
+TARGET_PLAN=PREFIX+'apt-get -s --no-remove --only-upgrade --no-install-recommends install "$@"\n'
 # Re-run the identical conservative solver before fetching exact pins.
 # Using apt install for this second check can change the solver's behavior.
 DOWNLOAD=PREFIX+r'''
@@ -84,6 +85,29 @@ cd /tmp/appsec-download
 apt-get download "$@"
 '''
 
+# Re-simulate the exact approved closure, never a global upgrade in V5.
+TARGET_DOWNLOAD=DOWNLOAD.replace("apt-get -s --no-remove upgrade > ",
+    'apt-get -s --no-remove --only-upgrade --no-install-recommends install "$@" > ')
+
+
+def focused_targets(report,image,rows):
+    if report["_appsec"]["image_id"]!=image:
+        raise ValueError("Ubuntu report identity mismatch")
+    severity_scope.validate(report)
+    targets=[t for t in report["Results"] if t.get("Class")=="os-pkgs" and t.get("Type")=="ubuntu"]
+    if len(targets)!=1:
+        raise ValueError("Expected one Ubuntu OS target")
+    selected=set()
+    for finding in targets[0].get("Vulnerabilities") or []:
+        name=apt.resolve(finding["PkgName"],rows)
+        if rows[name]["version"]!=finding["InstalledVersion"] or not apt.PKG.fullmatch(name):
+            raise ValueError("Unmatched HIGH/CRITICAL Ubuntu package identity")
+        selected.add(name)
+    if not selected:
+        raise audit.scan_evidence.NoFixableOS("No HIGH/CRITICAL Ubuntu OS targets")
+    return sorted(selected)
+
+
 def enabled():
     return os.getenv("APPSEC_V4_UBUNTU_TRIAL","false").lower()=="true"
 
@@ -98,8 +122,10 @@ def plan(image,report):
     if base["Config"].get("User") not in ("","root","0","0:0",None):
         raise ValueError("Only root-default Ubuntu images supported")
     rows=apt.inventory(image)
+    focused=severity_scope.focused(report)
+    targets=focused_targets(report,image,rows) if focused else None
     def probe(provider,endpoints):
-        return _probe(image,endpoints)
+        return _probe(image,endpoints,targets=targets) if focused else _probe(image,endpoints)
     output,mirror,endpoints,attempts=apt.package_mirrors.try_ordered(apt.package_mirrors.ubuntu(),probe)
     updates=native_apt.changes(output,rows,allow_unchanged=True)
     for n,v in updates.items():
@@ -111,18 +137,23 @@ def plan(image,report):
             "mirror":mirror,"mirror_priority":[mirror],"repository_endpoints":list(endpoints),"mirror_attempts":attempts,
             "updates":updates,"inventory":rows,
             "report_sha256":hashlib.sha256(audit.input_bytes(report)).hexdigest(),"publication_authorized":False}
+    if focused:
+        result.update(selection_scope="critical_high_and_required_dependencies",target_packages=targets,
+                      unchanged_target_packages=sorted(set(targets)-set(updates)))
     result["plan_sha256"]=apt.plan_digest(result)
     return result
 
 
-def _probe(image,endpoints):
+def _probe(image,endpoints,*,targets=None):
+    if targets is not None and (not targets or any(not apt.PKG.fullmatch(n) for n in targets)):
+        raise ValueError("Invalid Ubuntu package roots")
     name="appsec-ubuntu-probe-"+uuid4().hex
     try:
         if not CA_BUNDLE.is_file() or not CA_BUNDLE.stat().st_size:
             raise ValueError("Trusted worker CA bundle unavailable")
-        apt.run(["docker","create","--pull=never","--name",name,"--user","0:0",
+        apt.run(["docker","create","--pull=never","--name",name,"--network",apt.package_network(),"--user","0:0",
                  "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
-                 "--entrypoint","/bin/sh",image,"-ec",PLAN,"lab",*endpoints],60)
+                 "--entrypoint","/bin/sh",image,"-ec",TARGET_PLAN if targets is not None else PLAN,"lab",*endpoints,*(targets or [])],60)
         apt.run(["docker","cp",str(CA_BUNDLE),name+":/tmp/appsec-ubuntu-ca.pem"],30)
         output=apt.run(["docker","start","-a",name],300)
         if apt.run(["docker","inspect","--format","{{.State.ExitCode}}",name]).strip()!="0":
@@ -137,11 +168,16 @@ def build(data):
     endpoints=apt.package_mirrors.ubuntu().get(data["mirror"])
     if endpoints is None or list(endpoints)!=data.get("repository_endpoints"):
         raise ValueError("Ubuntu mirror authorization changed")
+    script=TARGET_DOWNLOAD if data.get("selection_scope")=="critical_high_and_required_dependencies" else DOWNLOAD
+    if severity_scope.enabled() and script!=TARGET_DOWNLOAD:
+        raise ValueError("Focused Ubuntu plan required in V5")
     return native_apt._build_exact(data,generic=True,
-        downloader=lambda image,updates,dest:native_apt.download(image,data["mirror"],updates,dest,script=DOWNLOAD,endpoints=endpoints,ca_bundle=CA_BUNDLE))
+        downloader=lambda image,updates,dest:native_apt.download(image,data["mirror"],updates,dest,script=script,endpoints=endpoints,ca_bundle=CA_BUNDLE))
 
 def attempt(image,report):
-    if not enabled() or not independent_scan.enabled():
+    focused=severity_scope.focused(report)
+    trivy_only=focused and backport_trial.v5_trivy_only()
+    if not enabled() or (not independent_scan.enabled() and not trivy_only):
         return None,{"status":"blocked","backend":"native_ubuntu","message":"Ubuntu trial and independent scan must be enabled","publication_authorized":False}
     candidate=None
     accepted=False
@@ -154,13 +190,15 @@ def attempt(image,report):
         candidate=build(data)
         from .optimization import offline_compare
         reports,hashes,scanner=offline_compare([image,candidate["candidate_image_id"]],report["_appsec"]["scanner_image"])
-        a,_,_=independent_scan.scan(image,reports[0]["raw_report"])
-        b,_,_=independent_scan.scan(candidate["candidate_image_id"],reports[1]["raw_report"])
-        result=backport_trial.gate(reports,a,b)
+        a,b={},{}
+        if not trivy_only:
+            a,_,_=independent_scan.scan(image,reports[0]["raw_report"])
+            b,_,_=independent_scan.scan(candidate["candidate_image_id"],reports[1]["raw_report"])
+        result=backport_trial.gate(reports,a,b,allow_version_only=focused,trivy_only=trivy_only)
         result.update(trivy_db_files_sha256=hashes,trivy_image_id=scanner,independent_db_files_sha256=a.get("db_files_sha256"))
         data.update(status=result["status"],validation=result)
         job_watch.checkpoint()
-        if result["status"]=="selected_local_candidate":
+        if result["status"]=="selected_local_candidate" or (focused and result["status"]=="selected_local_version_only"):
             accepted=True
             return candidate,data
         return None,data
