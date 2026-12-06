@@ -13,11 +13,12 @@ import subprocess
 
 from . import fix_discovery as vendor, scan_evidence, severity_scope
 
-from . import alpine_db_identity as alpine
+from . import alpine_db_identity as alpine, rpm_db_identity as rpm
 
 ALPINE_BUCKET = re.compile(r"alpine ([0-9]+\.[0-9]+)", re.I)
 BUCKET = re.compile(r"debian ([0-9]+)", re.I)
 UBUNTU_BUCKET = re.compile(r"ubuntu ([0-9]+\.[0-9]+)", re.I)
+RPM_BUCKETS = {"alma":re.compile(r"alma(?:linux| linux)? ([0-9]+)",re.I), "rocky":re.compile(r"rocky(?:linux| linux)? ([0-9]+)",re.I)}
 DIGEST = re.compile(r"[a-f0-9]{64}")
 
 
@@ -25,24 +26,31 @@ def target(report):
     os = report.get("Metadata", {}).get("OS") or {}
     family = os.get("Family")
     version = str(os.get("Name", ""))
-    release = version.split(".")[0] if family == "debian" else ".".join(version.split(".")[:2])
+    release = version.split(".")[0] if family in ("debian",*rpm.FAMILIES) else ".".join(version.split(".")[:2])
     matches = [t for t in report["Results"] if t.get("Class") == "os-pkgs" and t.get("Type") == family]
     if os.get("Supplier") or os.get("extended") or os.get("Extended"):
         raise ValueError("Extended or third-party OS advisory namespace unsupported")
     if len(matches) != 1 or not ((family == "debian" and release in ("12", "13"))
                                  or (family == "ubuntu" and re.fullmatch(r"24\.04(?:\.[0-9]+)?", version))
-                                 or (family == "alpine" and release in alpine.RELEASES and re.fullmatch(r"3\.(22|23|24)(?:\.[0-9]+)?",version) and severity_scope.focused(report))):
-        raise ValueError("V5 direct lookup supports Debian 12/13, standard Ubuntu 24.04 and focused Alpine 3.22–3.24")
+                                 or (family == "alpine" and release in alpine.RELEASES and re.fullmatch(r"3\.(22|23|24)(?:\.[0-9]+)?",version) and severity_scope.focused(report))
+                                 or (family in rpm.FAMILIES and re.fullmatch(r"9(?:\.[0-9]+)*",version) and severity_scope.focused(report))):
+        raise ValueError("V5 direct lookup supports Debian 12/13, standard Ubuntu 24.04 and focused Alpine 3.22–3.24 or Alma/Rocky 9")
     return release, matches[0]
 
 
 def identity(index, name, version=None, *, family="debian"):
-    if not isinstance(name, str) or not (alpine.NAME if family=="alpine" else vendor.NAME).fullmatch(name):
+    if not isinstance(name, str) or not (rpm.NAME if family in rpm.FAMILIES else alpine.NAME if family=="alpine" else vendor.NAME).fullmatch(name):
         return None
     bare, _, arch = name.partition(":")
     rows = {p for p in index.get(bare, set()) if
             (version is None or p[0] == version) and (not arch or p[3] == arch)}
     return next(iter(rows)) if len(rows) == 1 else None
+
+
+def package_index(t,family):
+    if family in rpm.FAMILIES:
+        return rpm.package_index(t)
+    return alpine.package_index(t) if family=="alpine" else vendor.package_index(t)
 
 
 def lookup_packages(original, final):
@@ -52,7 +60,7 @@ def lookup_packages(original, final):
     for report in (original, final):
         _, t = target(report)
         family=report["Metadata"]["OS"]["Family"]
-        index=alpine.package_index(t) if family=="alpine" else vendor.package_index(t)
+        index=package_index(t,family)
         if severity_scope.focused(report):
             for v in t.get("Vulnerabilities") or []:
                 matched=identity(index,v["PkgName"],v["InstalledVersion"],family=family)
@@ -71,7 +79,7 @@ def read_db(executable, db_path, packages, expected_hash, *, family="debian"):
     db_path = str(Path(db_path).resolve(strict=True))
     if not isinstance(expected_hash, str) or not DIGEST.fullmatch(expected_hash):
         raise ValueError("Frozen snapshot hash is required")
-    if family not in ("debian","ubuntu","alpine"):
+    if family not in ("debian","ubuntu","alpine",*rpm.FAMILIES):
         raise ValueError("Unsupported DB family")
     args = [executable, "--db", db_path, "--packages", ",".join(packages)]
     if family != "debian":
@@ -94,14 +102,14 @@ def assess(original, final, lookup, expected_hash):
     family = original["Metadata"]["OS"]["Family"]
     if release != final_release or family != final["Metadata"]["OS"]["Family"]:
         raise ValueError("OS release or distribution changed")
-    bucket = {"debian":BUCKET,"ubuntu":UBUNTU_BUCKET,"alpine":ALPINE_BUCKET}[family]
+    bucket = {"debian":BUCKET,"ubuntu":UBUNTU_BUCKET,"alpine":ALPINE_BUCKET,**RPM_BUCKETS}[family]
     if (not isinstance(expected_hash, str) or not DIGEST.fullmatch(expected_hash)
             or lookup.get("db_sha256") != expected_hash or lookup.get("db_schema") != 2
             or lookup.get("verdict") != "evidence_only"):
         raise ValueError("DB evidence does not match frozen scan snapshot")
-    index=alpine.package_index if family=="alpine" else vendor.package_index
-    valid_version=alpine.VERSION if family=="alpine" else vendor.VERSION
-    ai, bi = index(a), index(b)
+    is_rpm=family in rpm.FAMILIES
+    valid_version=rpm.VERSION if is_rpm else alpine.VERSION if family=="alpine" else vendor.VERSION
+    ai, bi = package_index(a,family), package_index(b,family)
     records = defaultdict(list)
     source_advisories = defaultdict(set)
     for record in lookup["records"]:
@@ -111,14 +119,19 @@ def assess(original, final, lookup, expected_hash):
         records[(record["source_package"], record["advisory_id"])].append((m[1], record["raw_advisory"]))
         source_advisories[record["source_package"]].add(record["advisory_id"])
 
-    def thresholds(source, version, advisory):
+    def entries(source,advisory,arch):
+        for rel,raw in records.get((source,advisory),[]):
+            for entry in (rpm.advisory_entries(raw,family,arch) if is_rpm else [raw]):
+                yield rel,entry
+
+    def thresholds(source, version, advisory, arch=None):
         result = []
-        for rel, raw in records.get((source, advisory), []):
+        for rel, raw in entries(source,advisory,arch):
             fixed = raw.get("FixedVersion", "")
             # Source-version thresholds are valid for standard Ubuntu and
             # Debian records, not alternate range/architecture formats.
             unsupported = any(raw.get(k) for k in ("Entries","Arches","OSes","AffectedVersion",
-                               "VulnerableVersions","PatchedVersions","UnaffectedVersions","Custom"))
+                               "VulnerableVersions","PatchedVersions","UnaffectedVersions","Custom","UnsupportedRPM"))
             if unsupported or not isinstance(fixed,str) or (fixed and (not valid_version.fullmatch(fixed) or fixed == "0")):
                 met = None
             else:
@@ -150,7 +163,7 @@ def assess(original, final, lookup, expected_hash):
 
     af, bf = group(a), group(b)
     ge=vendor.ge
-    if family=="alpine":
+    if family=="alpine" or is_rpm:
         pairs=set()
         for name,advisory in af.keys() | bf.keys():
             old=identity(ai,name,family=family)
@@ -160,11 +173,11 @@ def assess(original, final, lookup, expected_hash):
                     pairs.update(((old[n],new[n]),(new[n],old[n])))
             for ident in (old,new):
                 if ident:
-                    for _,raw in records.get((ident[1],advisory),[]):
+                    for _,raw in entries(ident[1],advisory,ident[3]):
                         fixed=raw.get("FixedVersion")
                         if isinstance(fixed,str) and valid_version.fullmatch(fixed) and fixed!="0":
                             pairs.add((ident[2],fixed))
-        ge=alpine.comparison(final["_appsec"]["image_id"],pairs)
+        ge=(rpm.comparison if is_rpm else alpine.comparison)(final["_appsec"]["image_id"],pairs)
     rows = []
     for name, advisory in sorted(af.keys() | bf.keys()):
         old, new = af.get((name, advisory), []), bf.get((name, advisory), [])
@@ -187,7 +200,7 @@ def assess(original, final, lookup, expected_hash):
                 return "downgraded"
             row["source_version_change"] = version_change(before[2], after[2])
             row["binary_version_change"] = version_change(before[0], after[0])
-            row["thresholds"] = thresholds(after[1], after[2], advisory)
+            row["thresholds"] = thresholds(after[1], after[2], advisory, after[3])
             same = [t for t in row["thresholds"] if t["same_release"]]
             other = [t for t in row["thresholds"] if not t["same_release"]]
             if not old:
@@ -216,7 +229,7 @@ def assess(original, final, lookup, expected_hash):
                 row["direct_db_match"] = "match_no_known_fix"
             # Missing advisory in the same DB that produced the initial
             # finding is an inconsistency, not evidence that a CVE is fixed.
-        before_same = ([t for t in thresholds(before[1], before[2], advisory) if t["same_release"]]
+        before_same = ([t for t in thresholds(before[1], before[2], advisory, before[3]) if t["same_release"]]
                        if before else [])
         row["fixed_by_db"] = (bool(old) and row["binary_version_change"] == "upgraded"
                               and row["source_version_change"] == "upgraded"
@@ -236,7 +249,7 @@ def assess(original, final, lookup, expected_hash):
                     # No unscoped DB-only CVEs in focused reports; severity
                     # comes from the actual original/final Trivy finding.
                     continue
-                evidence = thresholds(source, sv, advisory)
+                evidence = thresholds(source, sv, advisory, arch)
                 same = [x for x in evidence if x["same_release"]]
                 if not same or all(x["threshold_met"] is True for x in same):
                     continue
@@ -314,6 +327,7 @@ def assess(original, final, lookup, expected_hash):
             item["upgrade_status"] = "newer_version_not_installed_review_required"
     return {"schema": "appsec.direct-db-review/v1", "db_sha256": expected_hash,
             "os_family":family,"os_release":release,
+            "advisory_package_kind":"binary_module_evr" if is_rpm else "source_package_version",
             "package_version_review": package_rows,
             "repository_mirror_checks": discovery.get("mirror_checks", []),
             "repository_coverage_complete": bool(complete),
@@ -367,7 +381,11 @@ def native_inventory(image):
 
 def verify_inventory(report):
     release, t = target(report)
-    if report["Metadata"]["OS"]["Family"]=="alpine":
+    family=report["Metadata"]["OS"]["Family"]
+    if family in rpm.FAMILIES:
+        native=rpm.native_inventory(report["_appsec"]["image_id"],family)
+        scanner=rpm.package_index(t)
+    elif family=="alpine":
         native=alpine.native_inventory(report["_appsec"]["image_id"],release)
         scanner=alpine.package_index(t)
     else:
