@@ -376,3 +376,37 @@ https://curl.se/docs/vuln.json. Other upstream source packages require
 explicit reviewed adapters; no generic comparison of Debian and upstream
 version strings is permitted. Cross-release packages are never installed
 solely because an advisory threshold in a different Debian release is met.
+
+
+### HIGH/CRITICAL scope and independent vendor adapters
+
+V5 scans both original and final images with `--severity CRITICAL,HIGH`.
+Complete package inventories are retained for exact identity and dependency
+resolution. Remediation roots are restricted to affected binary packages;
+source companions and required dependencies can change. A scoped report is
+not comparable to a historical all-severity report. Findings without a known
+fixed version remain eligible for targeted signed repository trials.
+A finding disappearing from the severity scope is not by itself a proven fix.
+Focused native mutation currently supports Debian 12/13; other distributions
+remain scan-only under the focused V5 profile. Legacy evidence is not rewritten.
+
+Residual review can evaluate actual installed curl, OpenSSL and NGINX versions
+even when a trial catalog is missing. The curl feed is independent of Debian
+Tracker. OpenSSL checks the published CNA identity and explicit release ranges,
+including disjoint legacy 1.x ranges; NGINX uses the official advisory list and
+only explicit fixed release-line thresholds. All three are upstream leads, not
+proof that Debian's patched binary contains a particular fix. Unsupported
+formats and unreachable feeds remain unverified. Cache and bounded download
+limits are retained. For restricted sites optional fresh snapshots are
+`fix-discovery-cache/nginx-security.html` and
+`fix-discovery-cache/openssl-cna/CVE-YYYY-NNNN.json`.
+
+A new optional Iranian repository pair `famaserver-iut` is exposed in Package
+Mirrors: `https://mirror.famaserver.com/debian` for the main archive and
+`https://repo.iut.ac.ir/repo/debian-security` for security. FamaServer is
+listed at https://www.debian.org/mirror/list-full and its HTTPS endpoint is
+documented in https://bugs.debian.org/1146382. A FamaServer security endpoint
+has not been verified. This pair does not silently change existing selected
+mirrors. Reachability, exact suite coverage, release freshness, TLS and Debian
+signature checks must succeed on the deployment host before use. The domestic
+profile does not fall back to international package mirrors.
