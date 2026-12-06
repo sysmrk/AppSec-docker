@@ -70,8 +70,29 @@ assert r['patches'][0]['status']=='applied_to_disposable_source'
 assert r['verified_fix_count'] is None and not r['publication_authorized']
 print('PASS signed synthetic source extraction and isolated patch application')
 PY
-arch=$(docker run --rm --pull=never --network none "$image" dpkg --print-architecture)
-python3 - "$work/contract.json" "$image" "$arch" <<'PY'
+# Create independently packaged synthetic baseline with the original version.
+mkdir -p "$work/baseline"
+for package in lab lab-common; do
+  mkdir -p "$work/original-$package/DEBIAN" "$work/original-$package/usr/share/$package"
+  printf 'Package: %s\nVersion: 1.0-1\nArchitecture: all\nSource: lab\nMaintainer: CI <ci@example.invalid>\nDescription: synthetic baseline\n' "$package" > "$work/original-$package/DEBIAN/control"
+  printf 'old\n' > "$work/original-$package/usr/share/$package/example.txt"
+  dpkg-deb --build "$work/original-$package" "$work/baseline/${package}_1.0-1_all.deb"
+done
+# Use a real installed baseline as target; builder remains a different image.
+mkdir -p "$work/target-build"
+cp "$work/baseline/"*.deb "$work/target-build/"
+mkdir -p "$work/consumer/DEBIAN"
+printf 'Package: lab-consumer\nVersion: 1.0-1\nArchitecture: all\nMaintainer: CI <ci@example.invalid>\nDepends: lab-common (>= 1.0-1)\nDescription: synthetic reverse dependency\n' > "$work/consumer/DEBIAN/control"
+dpkg-deb --build "$work/consumer" "$work/target-build/lab-consumer.deb"
+cat > "$work/target-build/Dockerfile" <<'EOF'
+FROM appsec-ci-source-trial
+COPY *.deb /tmp/
+RUN dpkg -i /tmp/*.deb && rm /tmp/*.deb
+EOF
+docker build --network none -t appsec-ci-source-target "$work/target-build"
+target=$(docker image inspect --format '{{.Id}}' appsec-ci-source-target)
+arch=$(docker run --rm --pull=never --network none "$target" dpkg --print-architecture)
+python3 - "$work/contract.json" "$target" "$arch" <<'PY'
 import json,sys
 json.dump({"schema":"appsec.source-build-target/v1","target_image_id":sys.argv[2],"distribution":"debian",
 "release":"13","architecture":sys.argv[3],"source":"lab","source_version":"1.0-1",
@@ -102,14 +123,6 @@ for b in r['exported_binaries']:
     assert hashlib.sha256(p.read_bytes()).hexdigest()==b['sha256']
 print('PASS binary export and host-side SHA256 validation')
 PY
-# Create independently packaged synthetic baseline with the original version.
-mkdir -p "$work/baseline"
-for package in lab lab-common; do
-  mkdir -p "$work/original-$package/DEBIAN" "$work/original-$package/usr/share/$package"
-  printf 'Package: %s\nVersion: 1.0-1\nArchitecture: all\nSource: lab\nMaintainer: CI <ci@example.invalid>\nDescription: synthetic baseline\n' "$package" > "$work/original-$package/DEBIAN/control"
-  printf 'old\n' > "$work/original-$package/usr/share/$package/example.txt"
-  dpkg-deb --build "$work/original-$package" "$work/baseline/${package}_1.0-1_all.deb"
-done
 python3 - "$work/baseline" "$work/contract.json" <<'PY'
 import hashlib,json,sys,pathlib
 root=pathlib.Path(sys.argv[1])
@@ -129,6 +142,47 @@ assert r["status"]=="preflight_no_checked_regression",r
 assert r["binary_metadata_independently_verified"] and len(r["packages"])==2
 assert not r["abi_compatibility_proven"] and not r["installation_authorized"]
 print("PASS independent binary metadata and non-ELF payload preflight")
+PY
+python3 "$root/scripts/source-dependency-preflight.py" --quarantine "$work/inspect-input" --inspection "$work/inspection.json" --target-contract "$work/contract.json" > "$work/dependencies.json"
+python3 - "$work/dependencies.json" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+assert r["status"]=="exact_upgrade_simulated",r
+assert len(r["upgrades"])==2 and r["removed_packages"]==0 and r["added_packages"]==0
+assert not r["actual_installation_performed"] and not r["installation_authorized"]
+print("PASS exact offline source binary upgrade simulation")
+PY
+# A real reverse dependency with an exact old-version pin must block APT.
+sed -i 's/>= 1.0-1/= 1.0-1/' "$work/consumer/DEBIAN/control"
+dpkg-deb --build "$work/consumer" "$work/target-build/lab-consumer.deb"
+docker build --network none -t appsec-ci-source-target-blocked "$work/target-build"
+blocked=$(docker image inspect --format '{{.Id}}' appsec-ci-source-target-blocked)
+# Synthetic-only fixture rebinding to the separately built negative target.
+python3 - "$work" "$blocked" <<'PY'
+import json,sys,pathlib
+root=pathlib.Path(sys.argv[1]); image=sys.argv[2]
+contract=json.loads((root/"contract.json").read_text())
+contract["target_image_id"]=image
+(root/"blocked-contract.json").write_text(json.dumps(contract))
+receipt_path=root/"inspect-input"/"manifest.json"
+receipt=json.loads(receipt_path.read_text())
+receipt["target_contract"]=contract
+receipt["build_report"]["build"]["target_image_id"]=image
+receipt_path.write_text(json.dumps(receipt))
+inspection=json.loads((root/"inspection.json").read_text())
+inspection["target_image_id"]=image
+(root/"blocked-inspection.json").write_text(json.dumps(inspection))
+PY
+if python3 "$root/scripts/source-dependency-preflight.py" --quarantine "$work/inspect-input" --inspection "$work/blocked-inspection.json" --target-contract "$work/blocked-contract.json" > "$work/blocked.json"; then
+  echo 'Pinned reverse dependency unexpectedly permitted' >&2
+  exit 1
+fi
+python3 - "$work/blocked.json" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+assert r["status"]=="review_required" and not r["installation_authorized"]
+assert r["reason"]=="Target command failed: /usr/bin/apt-get",r
+print("PASS reverse dependency pin blocks upgrade")
 PY
 printf '\n#tampered\n' >> "$work/patches/fix.patch"
 if python3 "$root/scripts/source-patch-trial.py" --image "$image" --dsc "$work/bundle/lab_1.0-1.dsc" --keyring "$work/keyring.gpg" --fingerprint "$fingerprint" --source lab --version 1.0-1 --patches "$work/patches"; then
