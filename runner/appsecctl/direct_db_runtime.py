@@ -76,6 +76,8 @@ def unavailable(reason):
 
 def compare(original, patched):
     a, b = original["raw_report"], patched["raw_report"]
+    if any((r.get("Metadata",{}).get("OS") or {}).get("Family")!="debian" for r in (a,b)):
+        return unavailable("Direct DB adapter currently supports Debian only; scoped raw Trivy comparison remains available")
     ea, eb = a["_appsec"].get("direct_db_snapshot") or {}, b["_appsec"].get("direct_db_snapshot") or {}
     if ea.get("status") != "observed" or eb.get("status") != "observed":
         return unavailable("DB byte identity is missing for at least one scan")
