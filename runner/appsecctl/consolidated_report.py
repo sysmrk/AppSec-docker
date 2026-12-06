@@ -338,6 +338,18 @@ def direct_db_section(original, patched, verified_pair):
     package_label="Binary/module advisory key" if rpm_scope else "Source package"
     html += '<p>Advisory key: '+e(package_label)+' · Version order: '+e(version_label)+'</p>'
     html += '<p>Initial '+family+' OS occurrences: ' + e(record.get("before_os_occurrences")) + ' · Final '+family+' OS occurrences: ' + e(record.get("after_os_occurrences")) + ' · Independently verified fixes: ' + e(record.get("verified_fix_count")) + ' (not established)</p>'
+    contexts=record.get("redhat_context_review") or []
+    if contexts:
+        html += '<details><summary>Red Hat CPE context evidence — '+e(sum(x["status"]=="same_cpe_context" for x in contexts))+' / '+e(len(contexts))+' mapped package keys</summary>'
+        html += '<p class="muted">Scanner-bound Content Sets/NVR mappings; not signed independent vendor provenance. Missing or changed CPE contexts cannot establish a fix.</p><div class="table-scroll"><table><thead><tr><th>Advisory key</th><th>Before context</th><th>After context</th><th>Before CPE indices</th><th>After CPE indices</th><th>Status</th></tr></thead><tbody>'
+        for item in contexts:
+            def describe(ctx):
+                if not ctx:
+                    return "—"
+                return str(ctx["origin"])+": "+", ".join(list(ctx["repositories"])+list(ctx["nvrs"]))
+            vals=(item["package_key"],describe(item.get("before_context")),describe(item.get("after_context")),item["before_cpe_indices"],item["after_cpe_indices"],item["status"])
+            html += '<tr>'+''.join('<td>'+e(v)+'</td>' for v in vals)+'</tr>'
+        html += '</tbody></table></div></details>'
     focused=severity_scope.focused((original or {}).get("raw_report"))
     if "package_version_review" in record:
         html += '<h3>All originally vulnerable packages — direct DB result</h3><p>Fixed by DB applicability: ' + e(record.get("db_fixed_original_occurrences")) + ' · Still matches (including unknown fix version): ' + e(record.get("db_vulnerable_original_occurrences")) + ' · Unresolved: ' + e(record.get("db_unknown_original_occurrences")) + '</p>'
