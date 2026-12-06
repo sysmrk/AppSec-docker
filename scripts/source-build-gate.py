@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import runpy
 import stat
 import subprocess
 
@@ -49,7 +50,7 @@ def inspect_deb(path, source, version, arch):
             "source":source,"file":path.name,"sha256":h.hexdigest(),"bytes":path.stat().st_size}
 
 
-def build(target, work, source, version, patches):
+def build(target, work, source, version, patches, contract):
     if os.getuid()!=65534:
         raise ValueError("Build requires the disposable unprivileged sandbox")
     result={"status":"blocked","build_attempted":False,"binaries":[],
@@ -67,6 +68,10 @@ def build(target, work, source, version, patches):
                             text=True,timeout=10,env=environment()).stdout.strip()
         if not ARCH.fullmatch(arch):
             raise ValueError("Invalid build architecture")
+        gate=runpy.run_path(str(Path(__file__).resolve().parent/"source-build-target.py"))
+        gate["match_builder"](contract,gate["os_identity"](),arch)
+        result["target_image_id"]=contract["target_image_id"]
+        result["target_inventory_origin"]="operator_supplied_not_independently_verified"
         changelog=target/"debian/changelog"
         if changelog.is_symlink() or not changelog.is_file() or changelog.stat().st_size>16*1024*1024:
             raise ValueError("Invalid source changelog")
@@ -90,6 +95,8 @@ def build(target, work, source, version, patches):
         binaries=[inspect_deb(p,source,local,arch) for p in files]
         if len({(p["package"],p["architecture"]) for p in binaries})!=len(binaries):
             raise ValueError("Duplicate output package identity")
-        return {**result,"status":"built","local_version":local,"architecture":arch,"binaries":binaries}
+        coverage=gate["coverage"](contract,binaries)
+        return {**result,"status":"built" if coverage["status"]=="complete" else "required_outputs_missing",
+                "local_version":local,"architecture":arch,"binaries":binaries,"required_output_coverage":coverage}
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         return {**result,"status":"failed","reason":type(exc).__name__}

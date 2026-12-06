@@ -57,7 +57,7 @@ def command(args, cwd, timeout):
                           stderr=subprocess.DEVNULL,timeout=timeout).returncode
 
 
-def trial(dsc,keyring,fingerprint,source,version,patchdir,work,build=False):
+def trial(dsc,keyring,fingerprint,source,version,patchdir,work,build=False,target_contract=None):
     """Run inside disposable sandbox only. Inputs are copied and reverified."""
     verify = runpy.run_path(str(SCRIPTS/"verify-source-bundle.py"))["verify"]
     if not DSC_NAME.fullmatch(dsc.name):
@@ -100,7 +100,9 @@ def trial(dsc,keyring,fingerprint,source,version,patchdir,work,build=False):
             "verified_fix_count":None,"publication_authorized":False}
     if complete and build:
         build_code = runpy.run_path(str(SCRIPTS/"source-build-gate.py"))
-        result["build"] = build_code["build"](target,work,source,version,results)
+        contract_code = runpy.run_path(str(SCRIPTS/"source-build-target.py"))
+        contract = contract_code["load"](target_contract,source,version)
+        result["build"] = build_code["build"](target,work,source,version,results,contract)
         result["build_performed"] = result["build"]["build_attempted"]
         result["status"] = "disposable_build_completed" if result["build"]["status"]=="built" else "build_review_required"
     return result
@@ -119,6 +121,9 @@ def launch(a):
     dsc=Path(a.dsc)
     if not DSC_NAME.fullmatch(dsc.name):
         raise ValueError("Invalid DSC filename")
+    if a.build and not a.target_contract:
+        raise ValueError("--build requires --target-contract")
+    contract_mount = mount(a.target_contract,"/target-contract.json") if a.build else []
     name="appsec-source-trial-"+uuid.uuid4().hex
     cmd=["docker","run","--rm","--pull=never","--name",name,
          "--network","none","--read-only","--cap-drop","ALL",
@@ -127,11 +132,11 @@ def launch(a):
          "--tmpfs","/work:rw,nosuid,nodev,"+("exec,size=6g" if a.build else "noexec,size=3g")+",mode=1777",
          "--tmpfs","/tmp:rw,nosuid,nodev,noexec,size=128m,mode=1777",
          *mount(dsc.parent,"/bundle"),*mount(a.keyring,"/keys.gpg"),
-         *mount(a.patches,"/patches"),*mount(SCRIPTS,"/scripts"),
+         *mount(a.patches,"/patches"),*mount(SCRIPTS,"/scripts"),*contract_mount,
          "--entrypoint","python3",a.image,"/scripts/source-patch-trial.py",
          "--inside","--dsc","/bundle/"+dsc.name,"--keyring","/keys.gpg",
          "--fingerprint",a.fingerprint,"--source",a.source,"--version",a.version,
-         "--patches","/patches",*(["--build"] if a.build else [])]
+         "--patches","/patches",*(["--build","--target-contract","/target-contract.json"] if a.build else [])]
     try:
         return subprocess.run(cmd,timeout=1800 if a.build else 900,check=False).returncode
     finally:
@@ -145,6 +150,7 @@ def main():
         p.add_argument("--"+arg,required=True)
     p.add_argument("--image",help="Trusted local Debian lab image immutable ID")
     p.add_argument("--build",action="store_true",help="Opt in to executing reviewed packaging code in disposable sandbox")
+    p.add_argument("--target-contract",help="Required target image identity and installed binary set for --build")
     p.add_argument("--inside",action="store_true",help=argparse.SUPPRESS)
     a=p.parse_args()
     if not a.inside:
@@ -152,7 +158,7 @@ def main():
     if os.getuid()!=65534:
         raise ValueError("Sandbox must run as unprivileged UID 65534")
     with tempfile.TemporaryDirectory(dir="/work") as tmp:
-        result=trial(Path(a.dsc),Path(a.keyring),a.fingerprint,a.source,a.version,Path(a.patches),Path(tmp),build=a.build)
+        result=trial(Path(a.dsc),Path(a.keyring),a.fingerprint,a.source,a.version,Path(a.patches),Path(tmp),build=a.build,target_contract=a.target_contract)
         print(json.dumps(result,indent=2))
         return 0 if result["status"] in ("all_patches_applied","disposable_build_completed") else 2
 
