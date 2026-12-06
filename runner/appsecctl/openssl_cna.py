@@ -51,6 +51,16 @@ def affected(record,ident,target):
             if (not isinstance(v,dict) or v.get("changes")
                     or v.get("status") not in ("affected","unaffected","unknown")):
                 return None
+            # Real CNA records include pre-3.0 letter-suffixed release lines
+            # alongside semver. Skip ONLY explicitly bounded legacy 1.x ranges
+            # that provably cannot contain a numeric 3.x+ target.
+            if v.get("versionType")=="custom" and target[0]>=3:
+                legacy_upper=v.get("lessThan") or v.get("lessThanOrEqual")
+                if ("lessThan" in v) != ("lessThanOrEqual" in v) and all(
+                    isinstance(x,str) and re.fullmatch(r"1\\.[01]\\.[0-9]+[a-z]*",x)
+                    for x in (v.get("version"),legacy_upper)):
+                    continue
+                return None
             lower=version(v["version"])
             if "lessThan" in v and "lessThanOrEqual" in v:
                 return None
