@@ -55,7 +55,9 @@ jobs:
           docker pull --platform linux/amd64 ubuntu:noble-20240429
           docker pull --platform linux/amd64 almalinux:9.3
           docker pull --platform linux/amd64 rockylinux:9.3
-          docker pull --platform linux/amd64 oraclelinux:9
+          # Historical Oracle 9.8 image, referenced in anchore/grype#3750.
+          docker pull --platform linux/amd64 oraclelinux@sha256:b14adaf5e90e551efe477483f8766d662057f4b3e8c12283f25375641223ed53
+          docker tag oraclelinux@sha256:b14adaf5e90e551efe477483f8766d662057f4b3e8c12283f25375641223ed53 oraclelinux:appsec-ci-9.8
           docker pull --platform linux/amd64 registry.access.redhat.com/ubi9/ubi:9.4
           for release in 3.22.0 3.23.0 3.24.0; do docker pull --platform linux/amd64 alpine:"$release"; done
           mkdir -p "$RUNNER_TEMP/v5-db"
@@ -64,4 +66,4 @@ jobs:
           sudo mkdir -p /optimization
           docker volume create --driver local --opt type=none --opt o=bind --opt device=/optimization appsec-ci-v5-optimization
           trap 'docker volume rm appsec-ci-v5-optimization' EXIT
-          sudo env "PATH=$PATH" PYTHONPATH=runner APPSEC_OPTIMIZATION_VOLUME=appsec-ci-v5-optimization python3 tests/integration_v5_real_db.py --scanner aquasec/trivy:latest --image nginx:stable --cache "$RUNNER_TEMP/v5-db" --reader /tmp/appsec-db-query --trial-reuse --ubuntu ubuntu:noble-20240429 --alpine alpine:3.22.0 --alpine alpine:3.23.0 --alpine alpine:3.24.0 --rpm almalinux:9.3 --rpm rockylinux:9.3 --rpm oraclelinux:9 --rpm registry.access.redhat.com/ubi9/ubi:9.4
+          sudo env "PATH=$PATH" PYTHONPATH=runner APPSEC_OPTIMIZATION_VOLUME=appsec-ci-v5-optimization python3 tests/integration_v5_real_db.py --scanner aquasec/trivy:latest --image nginx:stable --cache "$RUNNER_TEMP/v5-db" --reader /tmp/appsec-db-query --trial-reuse --ubuntu ubuntu:noble-20240429 --alpine alpine:3.22.0 --alpine alpine:3.23.0 --alpine alpine:3.24.0 --rpm almalinux:9.3 --rpm rockylinux:9.3 --rpm oraclelinux:appsec-ci-9.8 --rpm registry.access.redhat.com/ubi9/ubi:9.4
