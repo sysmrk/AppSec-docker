@@ -67,3 +67,37 @@ class RPMDirectDBTests(unittest.TestCase):
         a,b=scan("b","3.0.2"),scan("c","3.0.10",findings=False)
         with self.assertRaises(ValueError):
             r.assess(a,b,db("rocky",{"FixedVersion":"1:3.0.10-1.el9"}),HASH)
+
+
+    def test_oracle_architecture_and_flavor_are_both_required(self):
+        raw={"FixedVersion":"1:3.0.99-1.el9","Entries":[
+            {"Arches":["x86_64"],"FixedVersion":"1:3.0.10-1.el9"},
+            {"Arches":["x86_64"],"FixedVersion":"1:3.0.99-1.el9_fips"},
+            {"Arches":["x86_64"],"FixedVersion":"1:3.0.98-1.el9.ksplice1"},
+            {"Arches":["aarch64"],"FixedVersion":"1:3.0.97-1.el9"}]}
+        self.assertEqual(rpm.advisory_entries(raw,"oracle","x86_64","1:3.0.2-1.el9"),
+                         [{"FixedVersion":"1:3.0.10-1.el9"}])
+        self.assertEqual(rpm.advisory_entries(raw,"oracle","x86_64","1:3.0.2-1.el9_fips"),
+                         [{"FixedVersion":"1:3.0.99-1.el9_fips"}])
+        self.assertEqual(rpm.advisory_entries(raw,"oracle","x86_64","1:3.0.2-1.el9.ksplice2"),
+                         [{"FixedVersion":"1:3.0.98-1.el9.ksplice1"}])
+        self.assertEqual(rpm.advisory_entries({"FixedVersion":"1:3.0.10-1.el9"},"oracle","x86_64","1:3.0.2-1.el9"),
+                         [{"UnsupportedRPM":True}])
+
+    def test_oracle_flavor_change_cannot_prove_fix(self):
+        a,b=scan("b","3.0.2","oracle"),scan("c","3.0.10","oracle",False)
+        b["Results"][0]["Packages"][0]["Release"]="1.el9_fips"
+        data=db("Oracle Linux",{"Entries":[{"Arches":["x86_64"],"FixedVersion":"1:3.0.10-1.el9"}]})
+        with patch.object(rpm,"comparison",return_value=ge):
+            result=r.assess(a,b,data,HASH)
+        self.assertEqual(result["db_fixed_original_occurrences"],0)
+        self.assertEqual(result["db_unknown_original_occurrences"],1)
+
+    def test_oracle_same_flavor_threshold(self):
+        a,b=scan("b","3.0.2","oracle"),scan("c","3.0.10","oracle",False)
+        data=db("Oracle Linux",{"Entries":[{"Arches":["x86_64"],"FixedVersion":"1:3.0.10-1.el9"},
+                                          {"Arches":["x86_64"],"FixedVersion":"1:3.0.99-1.el9_fips"}]})
+        with patch.object(rpm,"comparison",return_value=ge):
+            result=r.assess(a,b,data,HASH)
+        self.assertEqual(result["db_fixed_original_occurrences"],1)
+        self.assertIsNone(result["verified_fix_count"])
