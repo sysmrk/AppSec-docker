@@ -57,7 +57,7 @@ def affected(record,ident,target):
             if v.get("versionType")=="custom" and target[0]>=3:
                 legacy_upper=v.get("lessThan") or v.get("lessThanOrEqual")
                 if ("lessThan" in v) != ("lessThanOrEqual" in v) and all(
-                    isinstance(x,str) and re.fullmatch(r"1\\.[01]\\.[0-9]+[a-z]*",x)
+                    isinstance(x,str) and re.fullmatch(r"1\.[01]\.[0-9]+[a-z]*",x)
                     for x in (v.get("version"),legacy_upper)):
                     continue
                 return None
