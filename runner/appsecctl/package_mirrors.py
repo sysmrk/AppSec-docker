@@ -7,6 +7,9 @@ DEBIAN_IRAN = {
     "mobinhost": ("https://mirror.mobinhost.com/debian", "https://mirror.mobinhost.com/debian-security"),
     "iut": ("https://repo.iut.ac.ir/repo/debian", "https://repo.iut.ac.ir/repo/debian-security"),
     "iranserver": ("https://mirror.iranserver.com/debian", "https://mirror.iranserver.com/debian-security"),
+    # Debian-listed Iranian main archive; pair with the previously tested
+    # domestic security endpoint, not an unverified Fama security URL.
+    "famaserver-iut": ("https://mirror.famaserver.com/debian", "https://repo.iut.ac.ir/repo/debian-security"),
 }
 DEBIAN_GLOBAL = {
     "tuna": ("https://mirrors.tuna.tsinghua.edu.cn/debian", "https://mirrors.tuna.tsinghua.edu.cn/debian-security"),
