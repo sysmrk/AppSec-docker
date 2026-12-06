@@ -446,7 +446,7 @@ exact dependency trial is not automatically extended to them.
 The direct read-only Trivy DB adapter supports Debian 12/13, standard
 Ubuntu 24.04, and the experimental focused Alpine 3.22–3.24 adapter.
 AlmaLinux 9 and Rocky Linux 9 now have experimental native binary-EVR
-direct DB adapters. Oracle Linux 9 has a separate experimental flavor-aware adapter. Red Hat retains real before/after HIGH/CRITICAL
+direct DB adapters. Oracle Linux 9 has a separate experimental flavor-aware adapter. Red Hat UBI 9 has an experimental CPE-aware adapter alongside real before/after HIGH/CRITICAL
 scanner evidence and native installed inventory validation, not an APT-style
 DB verdict. CI tests native signed archive transactions with synthetic
 selection findings on real old images; these are not a full live CVE
@@ -537,7 +537,7 @@ labels RPM version evidence as binary EVR, while preserving the existing
 serialized review fields for compatibility. The native patch engine remains
 unchanged. The independent vendor-verification adapter for RPM is not yet
 implemented. Oracle Linux flavor-specific evaluation is implemented separately; Red Hat CPE/NVR
-mapping remains outstanding. CI fixtures exercise real old Alma
+mapping is now implemented in a separate experimental adapter. CI fixtures exercise real old Alma
 and Rocky images; their latest integration results must pass before treating
 these adapters as validated.
 
@@ -554,5 +554,29 @@ fix. A flavor change between scans cannot establish remediation. Native RPM
 EVR ordering and full installed inventory checks remain mandatory. Oracle
 Linux 9.3 is included in the real DB contract; FIPS and Ksplice edge cases
 are covered by synthetic unit fixtures, not live FIPS/Ksplice transactions.
-Independent Oracle vendor verification is not implemented. Red Hat requires
-its distinct CPE/Content Set mapping before any direct verdict is enabled.
+Independent Oracle vendor verification is not implemented. Red Hat uses its distinct CPE/Content Set mapping as described below.
+
+
+### Red Hat UBI 9 direct DB context review
+
+The reader opens the same read-only, hashed bbolt DB snapshot and retrieves
+raw Red Hat package advisories and the requested indices from Red Hat CPE
+repository and NVR maps. CPE indices must exist in the DB's CPE index.
+The Python adapter uses the exact module-qualified binary package key and
+scanner-bound BuildInfo ContentSets/Nvr/Arch or explicit RHEL 9 scanner
+defaults. Generic build-artifact suffixes are removed; EUS suffixes are
+preserved. Both scan contexts must resolve completely to the same nonempty
+CPE index set. Missing mapping, changed contexts and unsupported record
+formats cannot establish a fixed threshold. RHSA/RHBA entries are expanded
+into their listed CVEs, then filtered for architecture and CPE applicability.
+Native RPM EVR order and exact installed inventory are mandatory.
+The HTML report exposes the before/after context and unresolved mappings.
+
+This is scanner/DB evidence, not independent signed vendor provenance, and
+does not remove findings or authorize publication. Vendor verification remains
+separate. UBI 9.4 is the live CI fixture. Synthetic tests cover missing
+mappings, cross-CPE/architecture exclusions, RHSA expansion and EUS suffixes.
+The latest real UBI contract must pass before declaring the adapter validated.
+Oracle historical fixture provenance: https://github.com/anchore/grype/issues/3750
+(the digest identifies an old official image; availability and in-scope
+findings must be checked in CI, not assumed).
