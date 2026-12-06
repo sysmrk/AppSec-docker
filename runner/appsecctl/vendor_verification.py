@@ -176,10 +176,12 @@ def attach(review, original, execution):
     from . import severity_scope
     openssl_review=None
     nginx_review=None
+    curl_review=None
     if severity_scope.focused(original):
-        from . import openssl_cna, nginx_upstream
+        from . import openssl_cna, nginx_upstream, upstream_snapshot
         openssl_review=openssl_cna.Review()
         nginx_review=nginx_upstream.Review()
+        curl_review=upstream_snapshot.CurlResidualReview()
     rows = []
     for row in review.get("rows") or []:
         evidence = {"status": "unverified", "reason": "No applicable authenticated remediation evidence"}
@@ -219,24 +221,20 @@ def attach(review, original, execution):
                         "UPSTREAM_NEITHER_AFFECTED_REVIEW":("upstream_not_affected_review","Upstream range excludes both releases; review Debian advisory and build applicability"),
                     }[category]
                     evidence.update(status=status,reason=reason,upstream=upstream)
-        if evidence["status"]=="unverified" and openssl_review is not None:
-            upstream=openssl_review.compare(row)
-            if upstream:
+        if evidence["status"]=="unverified":
+            for adapter in (curl_review,openssl_review,nginx_review):
+                if adapter is None:
+                    continue
+                upstream=adapter.compare(row)
+                if not upstream:
+                    continue
                 category=upstream["advisory"]["category"]
                 status={"UPSTREAM_REMEDIATION_LEAD":"upstream_fix_lead",
                         "UPSTREAM_BOTH_AFFECTED":"upstream_still_affected",
                         "UPSTREAM_NEW_EXPOSURE_LEAD":"upstream_regression_lead",
                         "UPSTREAM_NEITHER_AFFECTED_REVIEW":"upstream_not_affected_review"}[category]
-                evidence.update(status=status,reason="OpenSSL CNA upstream range; Debian patch content and build applicability remain unverified",upstream=upstream)
-        if evidence["status"]=="unverified" and nginx_review is not None:
-            upstream=nginx_review.compare(row)
-            if upstream:
-                category=upstream["advisory"]["category"]
-                status={"UPSTREAM_REMEDIATION_LEAD":"upstream_fix_lead",
-                        "UPSTREAM_BOTH_AFFECTED":"upstream_still_affected",
-                        "UPSTREAM_NEW_EXPOSURE_LEAD":"upstream_regression_lead",
-                        "UPSTREAM_NEITHER_AFFECTED_REVIEW":"upstream_not_affected_review"}[category]
-                evidence.update(status=status,reason="NGINX upstream version range; Debian patch content and build applicability remain unverified",upstream=upstream)
+                evidence.update(status=status,reason="Official upstream range; Debian patch content and build applicability remain unverified",upstream=upstream)
+                break
         rows.append({**row, "vendor_verification": evidence,
                      "residual_reason": residual_reason(row,evidence,captured) if row.get("after_occurrences") else None})
     supported = [r for r in rows if r["vendor_verification"]["status"] == "vendor_supported_fix"]
@@ -253,6 +251,7 @@ def attach(review, original, execution):
         "openssl_cna_records_available": sum(x is not None for x in openssl_review.records.values()) if openssl_review else 0,
         "nginx_upstream_network_attempts": nginx_review.network_attempts if nginx_review else 0,
         "nginx_upstream_snapshot_available": bool(nginx_review and nginx_review.snapshot),
+        "curl_residual_snapshot_available": bool(curl_review and curl_review.snapshot),
         "vendor_supported_original_occurrences": sum(r["before_occurrences"] for r in supported),
         "vendor_supported_still_reported_occurrences": supported_remaining,
         "remaining_upstream_or_vendor_lead_occurrences": leads,
