@@ -44,6 +44,21 @@ def main():
             assert not candidate["publication_authorized"]
             subprocess.run(["docker","run","--rm","--pull=never","--network=none",candidate["candidate_image_id"],"/bin/sh","-ec","apk --version && busybox true"],check=True,timeout=60)
             print("Real signed APK download and offline upgrade passed:",len(plan["updates"]))
+            backport_trial.cleanup(candidate)
+            candidate=None
+            from appsecctl import severity_scope
+            target=next((n for n in ("libssl3","busybox","musl") if n in plan["updates"]),sorted(plan["updates"])[0])
+            scoped={**report,"_appsec":{"image_id":image,"scope":severity_scope.FOCUSED},
+                    "Results":[{"Class":"os-pkgs","Type":"alpine","Vulnerabilities":[
+                        {"PkgName":target,"InstalledVersion":before["packages"][target]["version"],"Severity":"HIGH","VulnerabilityID":"CVE-2099-1111"}]}]}
+            with patch.object(apk.audit,"verified",return_value=True):
+                candidate,plan=apk.build(image,scoped,root)
+            assert candidate and target in plan["updates"],plan
+            assert plan["target_packages"]==[target]
+            apk.validate_after(before,apk.inventory(candidate["candidate_image_id"],release),plan["updates"])
+            assert apk.inventory(image,release)==before
+            print("Real targeted Alpine signed offline transaction:",target,len(plan["updates"]))
+
     finally:
         backport_trial.cleanup(candidate)
         subprocess.run(["docker","rm","-f",container],check=False,timeout=30)
