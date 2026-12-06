@@ -18,7 +18,7 @@ from . import alpine_db_identity as alpine, rpm_db_identity as rpm
 ALPINE_BUCKET = re.compile(r"alpine ([0-9]+\.[0-9]+)", re.I)
 BUCKET = re.compile(r"debian ([0-9]+)", re.I)
 UBUNTU_BUCKET = re.compile(r"ubuntu ([0-9]+\.[0-9]+)", re.I)
-RPM_BUCKETS = {"alma":re.compile(r"alma(?:linux| linux)? ([0-9]+)",re.I), "rocky":re.compile(r"rocky(?:linux| linux)? ([0-9]+)",re.I)}
+RPM_BUCKETS = {"oracle":re.compile(r"oracle linux ([0-9]+)",re.I), "alma":re.compile(r"alma(?:linux| linux)? ([0-9]+)",re.I), "rocky":re.compile(r"rocky(?:linux| linux)? ([0-9]+)",re.I)}
 DIGEST = re.compile(r"[a-f0-9]{64}")
 
 
@@ -119,14 +119,14 @@ def assess(original, final, lookup, expected_hash):
         records[(record["source_package"], record["advisory_id"])].append((m[1], record["raw_advisory"]))
         source_advisories[record["source_package"]].add(record["advisory_id"])
 
-    def entries(source,advisory,arch):
+    def entries(source,advisory,arch,installed):
         for rel,raw in records.get((source,advisory),[]):
-            for entry in (rpm.advisory_entries(raw,family,arch) if is_rpm else [raw]):
+            for entry in (rpm.advisory_entries(raw,family,arch,installed) if is_rpm else [raw]):
                 yield rel,entry
 
     def thresholds(source, version, advisory, arch=None):
         result = []
-        for rel, raw in entries(source,advisory,arch):
+        for rel, raw in entries(source,advisory,arch,version):
             fixed = raw.get("FixedVersion", "")
             # Source-version thresholds are valid for standard Ubuntu and
             # Debian records, not alternate range/architecture formats.
@@ -173,7 +173,7 @@ def assess(original, final, lookup, expected_hash):
                     pairs.update(((old[n],new[n]),(new[n],old[n])))
             for ident in (old,new):
                 if ident:
-                    for _,raw in entries(ident[1],advisory,ident[3]):
+                    for _,raw in entries(ident[1],advisory,ident[3],ident[2]):
                         fixed=raw.get("FixedVersion")
                         if isinstance(fixed,str) and valid_version.fullmatch(fixed) and fixed!="0":
                             pairs.add((ident[2],fixed))
@@ -191,6 +191,7 @@ def assess(original, final, lookup, expected_hash):
         row["source_version_change"] = "unknown"
         row["binary_version_change"] = "unknown"
         if (not before or not after or before[1] != after[1] or before[3] != after[3]
+                or (family=="oracle" and rpm.flavor(before[0])!=rpm.flavor(after[0]))
                 or (old and set(old) != {before[0]}) or (new and set(new) != {after[0]})):
             state = "identity_or_coverage_unknown"
         else:
