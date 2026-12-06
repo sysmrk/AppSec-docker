@@ -235,6 +235,9 @@ def fleet_section(original, execution):
         binary_html+='<p>Incremental reduction: Trivy '+e(trial.get("trivy_net_reduction"))+' · Grype '+e(trial.get("grype_net_reduction"))+' · Blockers: '+e(", ".join(trial.get("blockers") or []) or "—")+'</p>'
         if "accepted_group_count" in trial:
             binary_html+='<p>Accepted groups: '+e(trial.get("accepted_group_count"))+' · '+e(", ".join(trial.get("accepted_groups") or []) or "—")+' · Eligible groups not attempted: '+e(trial.get("unattempted_group_count"))+' · Eligible version options: '+e(trial.get("eligible_version_options"))+' · Trial budget: '+e(trial.get("trial_limit"))+'</p>'
+        reuse=trial.get("archive_reuse") or {}
+        if reuse:
+            binary_html+='<p>Archive reuse: '+e(reuse.get("archive_cache_hits"))+' cache hits · '+e(reuse.get("archive_download_count"))+' archives downloaded · '+e(round(reuse.get("archive_download_bytes_avoided",0)/1048576,2))+' MiB download avoided. Exact pins rechecked before install.</p>'
         if trial.get("contains_version_only_steps"):
             binary_html+='<p class="muted">Local version-only upgrades retained: '+e(", ".join(trial.get("version_only_groups") or []))+' · These steps had unchanged findings or incomplete upstream review. No verified fix or production approval.</p>'
         for attempt in trial.get("attempts") or []:
