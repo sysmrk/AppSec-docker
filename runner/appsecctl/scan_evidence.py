@@ -151,15 +151,19 @@ def patch_eligibility(scan: dict | None) -> dict:
     info = (report.get("Metadata") or {}).get("OS") or {}
     debian_native=info.get("Family")=="debian" and str(info.get("Name","")).split(".")[0] in ("12","13")
     ubuntu_native=info.get("Family")=="ubuntu" and ".".join(str(info.get("Name","")).split(".")[:2])=="24.04" and os.getenv("APPSEC_V4_UBUNTU_TRIAL","false").lower()=="true"
-    if severity_scope.focused(report) and not (debian_native or ubuntu_native):
+    other_native=False
+    if severity_scope.focused(report):
+        from . import native_apk, native_rpm
+        other_native=(native_apk.enabled() and native_apk.supports(report)) or (native_rpm.enabled() and native_rpm.supports(report))
+    if severity_scope.focused(report) and not (debian_native or ubuntu_native or other_native):
         return {**result,**counts,"eligible":False,"code":"NO_FIXABLE_OS",
                 "message":"HIGH/CRITICAL scan supported; focused native remediation for this distribution is not yet available."}
     if severity_scope.focused(report) and not (counts["os_fixable"]+counts["os_no_known_fix"]):
         return {**result,**counts,"eligible":False,"code":"NO_FIXABLE_OS",
                 "message":"No HIGH/CRITICAL OS findings; package remediation is not required in this scope."}
-    if native and (debian_native or (severity_scope.focused(report) and ubuntu_native)):
+    if native and (debian_native or (severity_scope.focused(report) and (ubuntu_native or other_native))):
         return {**result, **counts, "eligible": True, "code": "NATIVE_REPOSITORY_CHECK_AVAILABLE",
-                "message": "Native APT checks approved repositories regardless of Trivy FixedVersion; an update is not guaranteed."}
+                "message": "Native package engine checks approved repositories regardless of Trivy FixedVersion; an update is not guaranteed."}
     eligible = counts["os_fixable"] > 0
     return {**result, **counts, "eligible": eligible,
             "code": "PATCH_CANDIDATES_AVAILABLE" if eligible else "NO_FIXABLE_OS",
