@@ -40,6 +40,8 @@ type report struct {
 
 var debianBucket = regexp.MustCompile(`(?i)^debian [0-9]+$`)
 var ubuntuBucket = regexp.MustCompile(`(?i)^ubuntu [0-9]+\.[0-9]+$`)
+var alpineBucket = regexp.MustCompile("(?i)^alpine [0-9]+\\.[0-9]+$")
+var alpinePackage = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$")
 var packageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*$`)
 
 func query(tx *bolt.Tx, packages []string) ([]coverage, []match, error) {
@@ -51,6 +53,7 @@ func queryFamily(tx *bolt.Tx, packages []string, family string) ([]coverage, []m
  switch family {
  case "debian": matcher=debianBucket
  case "ubuntu": matcher=ubuntuBucket
+ case "alpine": matcher=alpineBucket
  default: return nil,nil,fmt.Errorf("unsupported distribution %q",family)
  }
  cov := []coverage{}
@@ -82,14 +85,14 @@ func queryFamily(tx *bolt.Tx, packages []string, family string) ([]coverage, []m
 func run() error {
  path := flag.String("db","","path to frozen trivy.db snapshot (not live cache)")
  pkgs := flag.String("packages","","comma-separated source package names")
- family := flag.String("family","debian","advisory namespace: debian or ubuntu")
+ family := flag.String("family","debian","advisory namespace: debian, ubuntu or alpine")
  flag.Parse()
  if *path=="" || *pkgs=="" || flag.NArg()!=0 { return fmt.Errorf("provide --db and --packages") }
  seen := map[string]bool{}
  packages := []string{}
  for _, p := range strings.Split(*pkgs,",") {
   p = strings.TrimSpace(p)
-  if !packageName.MatchString(p) { return fmt.Errorf("invalid source package: %q",p) }
+  if !((*family=="alpine" && alpinePackage.MatchString(p)) || (*family!="alpine" && packageName.MatchString(p))) { return fmt.Errorf("invalid source package: %q",p) }
   if !seen[p] { seen[p]=true; packages=append(packages,p) }
  }
  sort.Strings(packages)
