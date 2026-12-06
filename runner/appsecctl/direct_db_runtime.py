@@ -77,8 +77,8 @@ def unavailable(reason):
 def compare(original, patched):
     a, b = original["raw_report"], patched["raw_report"]
     families={(r.get("Metadata",{}).get("OS") or {}).get("Family") for r in (a,b)}
-    if len(families)!=1 or not families<= {"debian","ubuntu"}:
-        return unavailable("Direct DB adapter supports Debian 12/13 and standard Ubuntu 24.04 only; scoped raw Trivy comparison remains available")
+    if len(families)!=1 or not families<= {"debian","ubuntu","alpine"}:
+        return unavailable("Direct DB adapter supports Debian 12/13, standard Ubuntu 24.04 and Alpine 3.22–3.24; scoped raw Trivy comparison remains available")
     try:
         review.target(a)
         review.target(b)
