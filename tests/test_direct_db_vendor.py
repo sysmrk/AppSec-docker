@@ -17,7 +17,7 @@ def fixture():
            "assessment": "same_release_fix_unknown", "thresholds": []}
     review = {"status": "observed", "candidate_image_id": IMAGE,
               "after_os_occurrences": 1, "rows": [row], "verified_fix_count": None}
-    original = {"Metadata": {"OS": {"Name": "13.1"}},
+    original = {"Metadata": {"OS": {"Family": "debian", "Name": "13.1"}},
                 "_appsec": {"fix_discovery": {"status": "completed", "snapshot_sha256": SNAPSHOT,
                     "snapshot_source": v.TRACKER_URL, "snapshot_origin": "worker_https_download",
                     "findings": [{"scanner": "trivy", "package": "libcurl", "id": CVE,
