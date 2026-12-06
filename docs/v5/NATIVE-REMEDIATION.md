@@ -443,10 +443,10 @@ blocker. Version-only improvements are labelled separately. New dependencies,
 removals and downgrades remain blocked for these adapters; Debian's separate
 exact dependency trial is not automatically extended to them.
 
-The direct read-only Trivy DB adapter supports Debian 12/13 and standard
-Ubuntu 24.04. Alpine and RPM distributions retain real before/after
-HIGH/CRITICAL scanner evidence and native installed inventory validation,
-not a purported APT-style DB threshold verdict. CI tests native signed archive transactions with synthetic
+The direct read-only Trivy DB adapter supports Debian 12/13, standard
+Ubuntu 24.04, and the experimental focused Alpine 3.22–3.24 adapter.
+RPM distributions retain real before/after HIGH/CRITICAL scanner evidence
+and native installed inventory validation, not an APT-style DB verdict. CI tests native signed archive transactions with synthetic
 selection findings on real old images; these are not a full live CVE
 remediation acceptance test in the deployment's network environment.
 
@@ -484,3 +484,33 @@ formats remain unresolved. The full native dpkg inventory must match both
 scans. Debian Security Tracker evidence is never applied to Ubuntu; an
 independent Ubuntu vendor adapter remains outstanding. The existing CI
 includes a separate real Ubuntu advisory/installed identity contract.
+
+
+### Alpine direct DB evidence
+
+For focused Alpine 3.22, 3.23 and 3.24 scans the isolated reader selects
+versioned Alpine advisory buckets only. The native installed APK database
+must match the complete Trivy binary name, version, origin (source package)
+and architecture inventory. Origin is never inferred from a binary name.
+The adapter verifies the configured repository stream matches the installed
+minor release; mixed releases, edge, local indexes and tagged repositories
+are rejected rather than silently borrowing another release's thresholds.
+Native `apk version -t` orders exact versions in bounded batches, with no
+network and no writable root filesystem. No dpkg or string ordering is used
+for APK versions. Only in-scope HIGH/CRITICAL occurrences are reviewed;
+unsupported advisory formats, missing coverage and unproven fixes remain
+unresolved. Upstream/vendor verification is separately marked unavailable.
+Real integration tests exercise all three stable Alpine releases.
+
+### RPM direct DB design boundary
+
+The existing native RPM patch adapters remain unchanged. Direct DB evidence
+requires distribution-specific handling: AlmaLinux binary/module namespace
+and EVR, Rocky Linux binary/module namespace plus architecture-filtered
+advisory entries, Oracle Linux architecture and normal/FIPS/Ksplice flavor,
+and Red Hat content-set/NVR-to-CPE mapping plus modular namespace and
+architecture. These rules are visible in Trivy's respective OS detectors and
+Trivy DB vulnerability-source implementations. A major-release-only lookup
+or generic dpkg/APK comparison is not valid for RPM. No RPM threshold
+verdict is emitted until the corresponding exact native inventory,
+namespace and advisory-entry contracts are implemented and tested.
