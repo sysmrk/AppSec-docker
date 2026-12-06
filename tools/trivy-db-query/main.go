@@ -44,6 +44,7 @@ var alpineBucket = regexp.MustCompile("(?i)^alpine [0-9]+\\.[0-9]+$")
 var alpinePackage = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$")
 var almaBucket = regexp.MustCompile("(?i)^alma(?:linux| linux)? [0-9]+$")
 var rockyBucket = regexp.MustCompile("(?i)^rocky(?:linux| linux)? [0-9]+$")
+var oracleBucket = regexp.MustCompile("(?i)^oracle linux [0-9]+$")
 var rpmPackage = regexp.MustCompile("^(?:[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}:[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}::)?[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$")
 var packageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*$`)
 
@@ -59,6 +60,7 @@ func queryFamily(tx *bolt.Tx, packages []string, family string) ([]coverage, []m
  case "alpine": matcher=alpineBucket
  case "alma": matcher=almaBucket
  case "rocky": matcher=rockyBucket
+ case "oracle": matcher=oracleBucket
  default: return nil,nil,fmt.Errorf("unsupported distribution %q",family)
  }
  cov := []coverage{}
@@ -98,7 +100,7 @@ func run() error {
  for _, p := range strings.Split(*pkgs,",") {
   p = strings.TrimSpace(p)
   valid := packageName.MatchString(p)
-  switch *family { case "alpine": valid=alpinePackage.MatchString(p); case "alma","rocky": valid=rpmPackage.MatchString(p) }
+  switch *family { case "alpine": valid=alpinePackage.MatchString(p); case "alma","rocky": valid=rpmPackage.MatchString(p); case "oracle": valid=alpinePackage.MatchString(p) }
   if !valid { return fmt.Errorf("invalid source package: %q",p) }
   if !seen[p] { seen[p]=true; packages=append(packages,p) }
  }
