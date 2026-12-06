@@ -42,6 +42,9 @@ var debianBucket = regexp.MustCompile(`(?i)^debian [0-9]+$`)
 var ubuntuBucket = regexp.MustCompile(`(?i)^ubuntu [0-9]+\.[0-9]+$`)
 var alpineBucket = regexp.MustCompile("(?i)^alpine [0-9]+\\.[0-9]+$")
 var alpinePackage = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$")
+var almaBucket = regexp.MustCompile("(?i)^alma(?:linux| linux)? [0-9]+$")
+var rockyBucket = regexp.MustCompile("(?i)^rocky(?:linux| linux)? [0-9]+$")
+var rpmPackage = regexp.MustCompile("^(?:[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}:[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}::)?[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}$")
 var packageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*$`)
 
 func query(tx *bolt.Tx, packages []string) ([]coverage, []match, error) {
@@ -54,6 +57,8 @@ func queryFamily(tx *bolt.Tx, packages []string, family string) ([]coverage, []m
  case "debian": matcher=debianBucket
  case "ubuntu": matcher=ubuntuBucket
  case "alpine": matcher=alpineBucket
+ case "alma": matcher=almaBucket
+ case "rocky": matcher=rockyBucket
  default: return nil,nil,fmt.Errorf("unsupported distribution %q",family)
  }
  cov := []coverage{}
@@ -85,14 +90,16 @@ func queryFamily(tx *bolt.Tx, packages []string, family string) ([]coverage, []m
 func run() error {
  path := flag.String("db","","path to frozen trivy.db snapshot (not live cache)")
  pkgs := flag.String("packages","","comma-separated source package names")
- family := flag.String("family","debian","advisory namespace: debian, ubuntu or alpine")
+ family := flag.String("family","debian","advisory namespace: debian, ubuntu, alpine, alma or rocky")
  flag.Parse()
  if *path=="" || *pkgs=="" || flag.NArg()!=0 { return fmt.Errorf("provide --db and --packages") }
  seen := map[string]bool{}
  packages := []string{}
  for _, p := range strings.Split(*pkgs,",") {
   p = strings.TrimSpace(p)
-  if !((*family=="alpine" && alpinePackage.MatchString(p)) || (*family!="alpine" && packageName.MatchString(p))) { return fmt.Errorf("invalid source package: %q",p) }
+  valid := packageName.MatchString(p)
+  switch *family { case "alpine": valid=alpinePackage.MatchString(p); case "alma","rocky": valid=rpmPackage.MatchString(p) }
+  if !valid { return fmt.Errorf("invalid source package: %q",p) }
   if !seen[p] { seen[p]=true; packages=append(packages,p) }
  }
  sort.Strings(packages)
