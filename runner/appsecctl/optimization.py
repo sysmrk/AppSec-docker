@@ -6,6 +6,10 @@ or the publication-eligible scan. Local candidate verification is independent.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
+import copy
 import hashlib
 import json
 import os
@@ -203,67 +207,154 @@ def manifest(folder):
     return values
 
 
-def offline_compare(images, scanner_ref):
-    """Scan base and candidate archives with one private frozen DB snapshot."""
-    scanner=scan_evidence.local_image_id(scanner_ref)
-    volume=os.getenv("APPSEC_OPTIMIZATION_VOLUME","appsec_optimization")
-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*",volume):
-        raise ValueError("Invalid optimization volume")
-    cache=os.getenv("TRIVY_CACHE_VOLUME","appsec_trivy_cache")
-    if not cache or "," in cache or ":" in cache:
-        raise ValueError("Invalid scanner cache mount")
-    name="task-"+uuid4().hex
-    root=Path("/optimization")/name
-    root.mkdir(mode=0o700)
-    try:
-        # Trusted scanner image only; no Docker socket, no network. Source DB
-        # cache is read-only. Check source bytes against copies before use.
-        script='set -eu; d="/work/$1/frozen"; mkdir -p "$d"; for p in db java-db; do if [ -d "/source/$p" ]; then cp -a "/source/$p" "$d/"; diff -r "/source/$p" "$d/$p"; fi; done'
-        apt.run(["docker","run","--rm","--pull=never","--network","none","--cap-drop","ALL",
-                 "--security-opt","no-new-privileges:true","--user","0:0","-v",cache+":/source:ro",
-                 "-v",volume+":/work","--entrypoint","/bin/sh",scanner,"-ec",script,"lab",name],300)
-        frozen=root/"frozen"
-        hashes=manifest(frozen)
-        reports=[]
-        for index,image in enumerate(images):
-            job_watch.emit("rescan")
-            tmp=root/("scan-"+str(index))
-            tmp.mkdir()
+_COMPARE_SESSION=ContextVar("appsec_frozen_comparison",default=None)
+
+
+class FrozenComparison:
+    """One private frozen database per trial sequence; bounded in-memory evidence."""
+    def __init__(self):
+        self.root=None
+        self.scanner=None
+        self.scope=None
+        self.hashes=None
+        self.reports=OrderedDict()
+        self.scan_count=0
+        self.cache_hits=0
+        self.snapshot_count=0
+
+    def prepare(self,scanner_ref):
+        from . import severity_scope
+        scanner=scan_evidence.local_image_id(scanner_ref)
+        scope=severity_scope.scope()
+        if self.root is not None:
+            if self.scanner!=scanner or self.scope!=scope:
+                raise ValueError("Scanner or severity scope changed within frozen comparison")
+            self.check()
+            return
+        volume=os.getenv("APPSEC_OPTIMIZATION_VOLUME","appsec_optimization")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*",volume):
+            raise ValueError("Invalid optimization volume")
+        cache=os.getenv("TRIVY_CACHE_VOLUME","appsec_trivy_cache")
+        if not cache or "," in cache or ":" in cache:
+            raise ValueError("Invalid scanner cache mount")
+        name="task-"+uuid4().hex
+        root=Path("/optimization")/name
+        root.mkdir(mode=0o700)
+        try:
+            script='set -eu; d="/work/$1/frozen"; mkdir -p "$d"; for p in db java-db; do if [ -d "/source/$p" ]; then cp -a "/source/$p" "$d/"; diff -r "/source/$p" "$d/$p"; fi; done'
+            apt.run(["docker","run","--rm","--pull=never","--network","none","--cap-drop","ALL",
+                     "--security-opt","no-new-privileges:true","--user","0:0","-v",cache+":/source:ro",
+                     "-v",volume+":/work","--entrypoint","/bin/sh",scanner,"-ec",script,"lab",name],300)
+            hashes=manifest(root/"frozen")
+        except BaseException:
+            shutil.rmtree(root,ignore_errors=True)
+            raise
+        self.root,self.name,self.volume=root,name,volume
+        self.scanner,self.scope,self.hashes=scanner,scope,hashes
+        self.snapshot_count+=1
+
+    def check(self):
+        if self.root is None or manifest(self.root/"frozen")!=self.hashes:
+            raise ValueError("Frozen scanner DB changed")
+
+    def scan(self,image):
+        from . import severity_scope
+        job_watch.checkpoint()
+        # Re-inspect even on reuse: deleted images, moving tags and a different
+        # platform must not inherit cached scanner evidence.
+        platform,info=scan_evidence.archive_platform(image)
+        key=(image,platform,tuple((info.get("RootFS") or {}).get("Layers") or []))
+        if key in self.reports:
+            row=self.reports.pop(key)
+            evidence=row["raw_report"]["_appsec"]
+            if evidence["scanner_image"]!=self.scanner or evidence["scope"]!=self.scope or evidence["db_files_sha256"]!=self.hashes:
+                raise ValueError("Cached scan evidence binding mismatch")
+            scan_evidence.validate_report(row["raw_report"],image)
+            severity_scope.validate(row["raw_report"])
+            self.reports[key]=row
+            self.cache_hits+=1
+            return copy.deepcopy(row)
+        job_watch.emit("rescan")
+        tmp=self.root/("scan-"+uuid4().hex)
+        tmp.mkdir(mode=0o700)
+        try:
             working=tmp/"cache"
-            shutil.copytree(frozen,working)
-            if manifest(working)!=hashes:
+            shutil.copytree(self.root/"frozen",working)
+            if manifest(working)!=self.hashes:
                 raise ValueError("DB copy mismatch")
             archive=tmp/"image.tar"
-            platform,info=scan_evidence.archive_platform(image)
             apt.run(["docker","image","save","--platform",platform,"--output",str(archive),image],600)
             proof=scan_evidence.archive_identity(archive,image,info)
-            rel="/work/"+name+"/scan-"+str(index)
-            from . import severity_scope
+            rel="/work/"+self.name+"/"+tmp.name
             cmd=["docker","run","--rm","--pull=never","--network","none","--cap-drop","ALL",
-                 "--security-opt","no-new-privileges:true","--user","0:0","-v",volume+":/work",
-                 scanner,"image","--input",rel+"/image.tar","--cache-dir",rel+"/cache",
+                 "--security-opt","no-new-privileges:true","--user","0:0","-v",self.volume+":/work",
+                 self.scanner,"image","--input",rel+"/image.tar","--cache-dir",rel+"/cache",
                  "--scanners","vuln","--pkg-types","os,library","--list-all-pkgs",*severity_scope.scanner_args(),"--ignore-unfixed=false",
                  "--ignorefile","/dev/null","--skip-db-update","--skip-java-db-update","--offline-scan",
                  "--format","json","--output",rel+"/report.json"]
-            # Same existing managed scanner timeout cleanup.
             from .cli import run_trivy_command
             run_trivy_command(cmd,"optimization-rescan",900)
             raw=json.loads((tmp/"report.json").read_text())
-            raw["_appsec"]={"verified":False,"scope":severity_scope.scope(),"image_id":image,"scanner_image":scanner,"archive_identity":proof}
+            raw["_appsec"]={"verified":False,"scope":self.scope,"image_id":image,"scanner_image":self.scanner,
+                            "archive_identity":proof,"db_files_sha256":dict(self.hashes)}
             scan_evidence.validate_report(raw,image)
             severity_scope.validate(raw)
-            if manifest(working)!=hashes or manifest(frozen)!=hashes:
+            if manifest(working)!=self.hashes:
                 raise ValueError("Scanner DB changed")
+            self.check()
             raw["_appsec"]["verified"]=True
-            row={"id":str(index),"phase":"original" if index==0 else "patched","status":"success","raw_report":raw}
+            row={"id":"0","phase":"original","status":"success","raw_report":raw}
             if not audit.verified(row):
                 raise ValueError("Verified scanner inventory unavailable")
+            self.scan_count+=1
+            self.reports[key]=copy.deepcopy(row)
+            # Only the most recent evidence stays in memory; no job-wide
+            # accumulation of potentially huge scanner reports.
+            while len(self.reports)>4:
+                self.reports.popitem(last=False)
+            return row
+        finally:
+            shutil.rmtree(tmp,ignore_errors=True)
+
+    def compare(self,images,scanner_ref):
+        self.prepare(scanner_ref)
+        reports=[]
+        for index,image in enumerate(images):
+            row=self.scan(image)
+            row.update(id=str(index),phase="original" if index==0 else "patched")
             reports.append(row)
-            archive.unlink()
-            shutil.rmtree(tmp)
-        return reports,hashes,scanner
+        self.check()
+        return reports,dict(self.hashes),self.scanner
+
+    def metrics(self):
+        return {"actual_trial_scans":self.scan_count,"reused_trial_scans":self.cache_hits,
+                "frozen_db_snapshots":self.snapshot_count}
+
+    def close(self):
+        self.reports.clear()
+        if self.root is not None:
+            shutil.rmtree(self.root,ignore_errors=True)
+            self.root=None
+
+
+@contextmanager
+def comparison_session():
+    session=FrozenComparison()
+    token=_COMPARE_SESSION.set(session)
+    try:
+        yield session
     finally:
-        shutil.rmtree(root,ignore_errors=True)
+        _COMPARE_SESSION.reset(token)
+        session.close()
+
+
+def offline_compare(images, scanner_ref):
+    """Use a shared snapshot only inside an explicit, job-local trial session."""
+    session=_COMPARE_SESSION.get()
+    if session is not None:
+        return session.compare(images,scanner_ref)
+    with comparison_session() as session:
+        return session.compare(images,scanner_ref)
 
 
 def execute(task):
