@@ -18,7 +18,7 @@ from . import alpine_db_identity as alpine, rpm_db_identity as rpm
 ALPINE_BUCKET = re.compile(r"alpine ([0-9]+\.[0-9]+)", re.I)
 BUCKET = re.compile(r"debian ([0-9]+)", re.I)
 UBUNTU_BUCKET = re.compile(r"ubuntu ([0-9]+\.[0-9]+)", re.I)
-RPM_BUCKETS = {"oracle":re.compile(r"oracle linux ([0-9]+)",re.I), "alma":re.compile(r"alma(?:linux| linux)? ([0-9]+)",re.I), "rocky":re.compile(r"rocky(?:linux| linux)? ([0-9]+)",re.I)}
+RPM_BUCKETS = {"redhat":re.compile(r"Red Hat (9)"), "oracle":re.compile(r"oracle linux ([0-9]+)",re.I), "alma":re.compile(r"alma(?:linux| linux)? ([0-9]+)",re.I), "rocky":re.compile(r"rocky(?:linux| linux)? ([0-9]+)",re.I)}
 DIGEST = re.compile(r"[a-f0-9]{64}")
 
 
@@ -34,7 +34,7 @@ def target(report):
                                  or (family == "ubuntu" and re.fullmatch(r"24\.04(?:\.[0-9]+)?", version))
                                  or (family == "alpine" and release in alpine.RELEASES and re.fullmatch(r"3\.(22|23|24)(?:\.[0-9]+)?",version) and severity_scope.focused(report))
                                  or (family in rpm.FAMILIES and re.fullmatch(r"9(?:\.[0-9]+)*",version) and severity_scope.focused(report))):
-        raise ValueError("V5 direct lookup supports Debian 12/13, standard Ubuntu 24.04 and focused Alpine 3.22–3.24 or Alma/Rocky 9")
+        raise ValueError("V5 direct lookup supports Debian 12/13, standard Ubuntu 24.04 and focused Alpine 3.22–3.24 or Alma/Rocky/Oracle/Red Hat 9")
     return release, matches[0]
 
 
@@ -74,7 +74,7 @@ def lookup_packages(original, final):
     return sorted(packages)
 
 
-def read_db(executable, db_path, packages, expected_hash, *, family="debian"):
+def read_db(executable, db_path, packages, expected_hash, *, family="debian", repositories=(), nvrs=()):
     executable = str(Path(executable).resolve(strict=True))
     db_path = str(Path(db_path).resolve(strict=True))
     if not isinstance(expected_hash, str) or not DIGEST.fullmatch(expected_hash):
@@ -84,6 +84,10 @@ def read_db(executable, db_path, packages, expected_hash, *, family="debian"):
     args = [executable, "--db", db_path, "--packages", ",".join(packages)]
     if family != "debian":
         args += ["--family", family]
+    if family=="redhat":
+        args += ["--repositories", ",".join(repositories), "--nvrs", ",".join(nvrs)]
+    elif repositories or nvrs:
+        raise ValueError("Red Hat context flags require Red Hat family")
     result = subprocess.run(args,
                             check=True, capture_output=True, timeout=180)
     data = json.loads(result.stdout)
@@ -357,6 +361,17 @@ def assess(original, final, lookup, expected_hash):
 
 def review(original, final, executable, db_path, expected_hash):
     family = original["Metadata"]["OS"]["Family"]
+    if family == "redhat":
+        from . import redhat_db_context
+        packages=lookup_packages(original,final)
+        a,b=(redhat_db_context.contexts(target(r)[1]) for r in (original,final))
+        repos,nvrs=redhat_db_context.requested(a,b,packages)
+        raw=read_db(executable,db_path,packages,expected_hash,family=family,repositories=repos,nvrs=nvrs)
+        lookup=redhat_db_context.normalize(raw,a,b,packages)
+        result=assess(original,final,lookup,expected_hash)
+        result["redhat_context_review"]=lookup["redhat_context_review"]
+        result["limitations"].append("Red Hat CPE mappings use verified scanner BuildInfo or explicit scanner defaults, not independent vendor provenance. Changed or unmapped contexts are unresolved.")
+        return raw,result
     if family == "debian":
         lookup = read_db(executable, db_path, lookup_packages(original, final), expected_hash)
     else:
