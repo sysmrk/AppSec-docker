@@ -3,7 +3,7 @@ from collections import defaultdict
 import re
 from . import apt_optimization as apt
 
-FAMILIES={"alma":"almalinux","rocky":"rocky","oracle":"ol"}
+FAMILIES={"alma":"almalinux","rocky":"rocky","oracle":"ol","redhat":"rhel"}
 NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}")
 PART=r"[A-Za-z0-9][A-Za-z0-9+_.~^]{0,191}"
 VERSION=re.compile(r"(?:[0-9]+:)?"+PART+"-"+PART)
@@ -101,16 +101,16 @@ def advisory_entries(raw,family,arch,installed=None):
     entries=raw.get("Entries")
     if not entries:
         # Oracle's legacy primary value has no architecture binding.
-        if family=="oracle":
+        if family in ("oracle","redhat"):
             return [{"UnsupportedRPM":True}]
         return [raw]
-    if family not in ("rocky","oracle") or not isinstance(entries,list):
+    if family not in ("rocky","oracle","redhat") or not isinstance(entries,list):
         return [{"UnsupportedRPM":True}]
     selected=[]
     for entry in entries:
         if not isinstance(entry,dict) or not isinstance(entry.get("Arches"),list) or not all(isinstance(a,str) for a in entry["Arches"]):
             return [{"UnsupportedRPM":True}]
-        if arch in entry["Arches"]:
+        if arch in entry["Arches"] or (family=="redhat" and (not entry["Arches"] or arch=="noarch")):
             if family=="oracle":
                 fixed=entry.get("FixedVersion")
                 if not isinstance(fixed,str) or not VERSION.fullmatch(fixed) or not installed:
