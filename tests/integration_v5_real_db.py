@@ -21,6 +21,7 @@ def main():
     p.add_argument("--trial-reuse", action="store_true", help="Exercise worker comparison session with prepared /optimization volume")
     p.add_argument("--ubuntu", help="Preloaded old standard Ubuntu 24.04 fixture")
     p.add_argument("--alpine", action="append", default=[], help="Preloaded old Alpine fixture (repeatable)")
+    p.add_argument("--rpm", action="append", default=[], help="Preloaded EL9 fixtures (repeatable)")
     args = p.parse_args()
     scanner = scan_evidence.local_image_id(args.scanner)
     image = scan_evidence.local_image_id(args.image)
@@ -137,6 +138,40 @@ def main():
             assert all(not ge(a,b) for a,b in pairs)
             assert benchmark.snapshot_manifest(frozen)==hashes
             print("PASS real Alpine direct DB contract:",release,native["package_identities"],"package identities;",len(pairs),"in-scope threshold matches")
+        for i,ref in enumerate(args.rpm):
+            from appsecctl import rpm_db_identity as rpm
+            iid=scan_evidence.local_image_id(ref)
+            with patch.dict("os.environ",{"APPSEC_V5_NATIVE_TEST":"true","APPSEC_V4_FLEET_TEST":"true"}):
+                raw=benchmark.scan_one(ref,iid,scanner,frozen,hashes,output,"rpm-"+str(i),900)["raw_report"]
+            native=review.verify_inventory(raw)
+            release,target=review.target(raw)
+            family=raw["Metadata"]["OS"]["Family"]
+            assert family in rpm.FAMILIES and release=="9"
+            packages=review.lookup_packages(raw,raw)
+            db=review.read_db(args.reader,frozen/"db/trivy.db",packages,hashes["db/trivy.db"],family=family)
+            assert {r["source_package"] for r in db["coverage"] if review.RPM_BUCKETS[family].fullmatch(r["bucket"]) and review.RPM_BUCKETS[family].fullmatch(r["bucket"])[1]==release}==set(packages)
+            index=rpm.package_index(target)
+            by_key={(r["source_package"],r["advisory_id"]):r["raw_advisory"] for r in db["records"] if review.RPM_BUCKETS[family].fullmatch(r["bucket"])[1]==release}
+            pairs=[]
+            for v in target.get("Vulnerabilities") or []:
+                ident=review.identity(index,v["PkgName"],v["InstalledVersion"],family=family)
+                assert ident
+                adv=by_key[(ident[1],v["VulnerabilityID"])]
+                fixed=v.get("FixedVersion") or ""
+                candidates=[a.get("FixedVersion") for a in rpm.advisory_entries(adv,family,ident[3])]
+                if fixed:
+                    # Trivy normalizes RPM epoch zero; compare using native EVR.
+                    possible=[x for x in candidates if isinstance(x,str) and rpm.VERSION.fullmatch(x)]
+                    assert possible,(family,v["VulnerabilityID"],adv)
+                    ge=rpm.comparison(iid,[(fixed,x) for x in possible]+[(x,fixed) for x in possible])
+                    assert any(ge(x,fixed) and ge(fixed,x) for x in possible),(fixed,possible)
+                    pairs.append((ident[0],fixed))
+            assert pairs
+            ge=rpm.comparison(iid,pairs+[("1:3.0.1-1.el9","3.0.99-1.el9")])
+            assert all(not ge(a,b) for a,b in pairs) and ge("1:3.0.1-1.el9","3.0.99-1.el9")
+            assert benchmark.snapshot_manifest(frozen)==hashes
+            print("PASS real RPM direct DB contract:",family,release,native["package_identities"],"package identities;",len(pairs),"in-scope threshold matches")
+
 
 
 
