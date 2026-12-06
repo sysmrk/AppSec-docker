@@ -20,11 +20,11 @@ def lookup(fixed):
 
 class AlpineDBTests(unittest.TestCase):
     def test_native_batch_ordering(self):
-        with patch.object(apk.apt,"container",return_value="<\n>\n") as run:
+        with patch.object(apk.apt,"container",return_value=">\n<\n") as run:
             ge=apk.comparison("sha256:"+"a"*64,[("3.0.1-r2","3.0.1-r10"),("3.0.1-r10","3.0.1-r2")])
             # Sorted pairs order r10 then r2; mock order must reflect that.
-            self.assertFalse(ge("3.0.1-r10","3.0.1-r2"))
-            self.assertTrue(ge("3.0.1-r2","3.0.1-r10"))
+            self.assertTrue(ge("3.0.1-r10","3.0.1-r2"))
+            self.assertFalse(ge("3.0.1-r2","3.0.1-r10"))
             self.assertEqual(run.call_args.args[2],["3.0.1-r10","3.0.1-r2","3.0.1-r2","3.0.1-r10"])
             with self.assertRaises(ValueError):
                 ge("1","2")
