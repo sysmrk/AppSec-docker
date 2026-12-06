@@ -39,48 +39,7 @@ type report struct {
 }
 
 var debianBucket = regexp.MustCompile(`(?i)^debian [0-9]+$`)
-var ubuntuBucket = regexp.MustCompile(`(?i)^ubuntu [0-9]+\.[0-9]+// Experimental evidence extractor, not a vulnerability scanner or verdict engine.
-package main
-
-import (
- "crypto/sha256"
- "encoding/hex"
- "encoding/json"
- "flag"
- "fmt"
- "io"
- "os"
- "path/filepath"
- "regexp"
- "sort"
- "strings"
- "time"
-
- bolt "go.etcd.io/bbolt"
-)
-
-type match struct {
- Bucket string `json:"bucket"`
- SourcePackage string `json:"source_package"`
- AdvisoryID string `json:"advisory_id"`
- Raw json.RawMessage `json:"raw_advisory"`
-}
-type coverage struct {
- Bucket string `json:"bucket"`
- SourcePackage string `json:"source_package"`
- PackagePresent bool `json:"package_present"`
- Records int `json:"records"`
-}
-type report struct {
- Schema int `json:"db_schema"`
- SHA256 string `json:"db_sha256"`
- Coverage []coverage `json:"coverage"`
- Records []match `json:"records"`
- Verdict string `json:"verdict"`
-}
-
-var debianBucket = regexp.MustCompile(`(?i)^debian [0-9]+$`)
-)
+var ubuntuBucket = regexp.MustCompile(`(?i)^ubuntu [0-9]+\.[0-9]+$`)
 var packageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*$`)
 
 func query(tx *bolt.Tx, packages []string) ([]coverage, []match, error) {
