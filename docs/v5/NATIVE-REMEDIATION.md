@@ -446,7 +446,7 @@ exact dependency trial is not automatically extended to them.
 The direct read-only Trivy DB adapter supports Debian 12/13, standard
 Ubuntu 24.04, and the experimental focused Alpine 3.22–3.24 adapter.
 AlmaLinux 9 and Rocky Linux 9 now have experimental native binary-EVR
-direct DB adapters. Oracle and Red Hat retain real before/after HIGH/CRITICAL
+direct DB adapters. Oracle Linux 9 has a separate experimental flavor-aware adapter. Red Hat retains real before/after HIGH/CRITICAL
 scanner evidence and native installed inventory validation, not an APT-style
 DB verdict. CI tests native signed archive transactions with synthetic
 selection findings on real old images; these are not a full live CVE
@@ -536,7 +536,23 @@ Unknown shapes and missing thresholds remain unresolved. The report explicitly
 labels RPM version evidence as binary EVR, while preserving the existing
 serialized review fields for compatibility. The native patch engine remains
 unchanged. The independent vendor-verification adapter for RPM is not yet
-implemented. Oracle Linux flavor-specific evaluation and Red Hat CPE/NVR
-mapping remain separate outstanding work. CI fixtures exercise real old Alma
+implemented. Oracle Linux flavor-specific evaluation is implemented separately; Red Hat CPE/NVR
+mapping remains outstanding. CI fixtures exercise real old Alma
 and Rocky images; their latest integration results must pass before treating
 these adapters as validated.
+
+
+### Oracle Linux 9 direct DB evidence
+
+The reader selects the Oracle Linux major-release bucket and exact binary
+name, independently of AlmaLinux and Rocky namespaces. Modern Oracle OVAL
+entries are filtered by exact installed RPM architecture and by package
+flavor (normal, FIPS suffix, or Ksplice release component), following
+Trivy's Oracle detector and Oracle OVAL advisory reader. The legacy primary
+FixedVersion without architecture evidence is treated as unresolved, not a
+fix. A flavor change between scans cannot establish remediation. Native RPM
+EVR ordering and full installed inventory checks remain mandatory. Oracle
+Linux 9.3 is included in the real DB contract; FIPS and Ksplice edge cases
+are covered by synthetic unit fixtures, not live FIPS/Ksplice transactions.
+Independent Oracle vendor verification is not implemented. Red Hat requires
+its distinct CPE/Content Set mapping before any direct verdict is enabled.
