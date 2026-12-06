@@ -58,7 +58,7 @@ class UbuntuDirectDBTests(unittest.TestCase):
                 r.target(self.a)
 
     def test_ubuntu_vendor_status_remains_separate(self):
-        self.b["Results"][0]["Vulnerabilities"]=self.a["Results"][0]["Vulnerabilities"].copy()
+        self.b["Results"][0]["Vulnerabilities"]=[dict(v) for v in self.a["Results"][0]["Vulnerabilities"]]
         self.b["Results"][0]["Vulnerabilities"][0]["InstalledVersion"]="3.0.2-0ubuntu2"
         result=r.assess(self.a,self.b,lookup(),HASH)
         result["status"]="observed"
