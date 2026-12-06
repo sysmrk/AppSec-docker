@@ -18,6 +18,7 @@ def main():
     p.add_argument("--image", required=True)
     p.add_argument("--cache", type=Path, required=True)
     p.add_argument("--reader", type=Path, required=True)
+    p.add_argument("--trial-reuse", action="store_true", help="Exercise worker comparison session with prepared /optimization volume")
     args = p.parse_args()
     scanner = scan_evidence.local_image_id(args.scanner)
     image = scan_evidence.local_image_id(args.image)
@@ -65,6 +66,21 @@ def main():
         if findings(report)!=findings(focused):
             raise RuntimeError("Focused real Trivy report does not match HIGH/CRITICAL subset")
         print("PASS focused real Trivy scan: ",sum(findings(focused).values()),"HIGH/CRITICAL findings; full inventory retained")
+        if args.trial_reuse:
+            from appsecctl import optimization
+            with patch.dict("os.environ",{"APPSEC_V5_NATIVE_TEST":"true","APPSEC_V4_FLEET_TEST":"true",
+                                          "TRIVY_CACHE_VOLUME":str(args.cache.resolve())}):
+                with optimization.comparison_session() as session:
+                    first,db1,scanner1=optimization.offline_compare([image],scanner)
+                    second,db2,scanner2=optimization.offline_compare([image],scanner)
+                    assert db1==db2==hashes and scanner1==scanner2==scanner
+                    assert findings(first[0]["raw_report"])==findings(second[0]["raw_report"])==findings(focused)
+                    assert review.verify_inventory(second[0]["raw_report"])==inventory
+                    assert session.metrics()=={"actual_trial_scans":1,"reused_trial_scans":1,"frozen_db_snapshots":1}
+                    path=session.root
+                assert not path.exists()
+            print("PASS real worker scan reuse: one actual Trivy scan, one validated reuse, one frozen snapshot")
+
 
 
 if __name__ == "__main__":
