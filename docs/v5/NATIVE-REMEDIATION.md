@@ -445,8 +445,10 @@ exact dependency trial is not automatically extended to them.
 
 The direct read-only Trivy DB adapter supports Debian 12/13, standard
 Ubuntu 24.04, and the experimental focused Alpine 3.22–3.24 adapter.
-RPM distributions retain real before/after HIGH/CRITICAL scanner evidence
-and native installed inventory validation, not an APT-style DB verdict. CI tests native signed archive transactions with synthetic
+AlmaLinux 9 and Rocky Linux 9 now have experimental native binary-EVR
+direct DB adapters. Oracle and Red Hat retain real before/after HIGH/CRITICAL
+scanner evidence and native installed inventory validation, not an APT-style
+DB verdict. CI tests native signed archive transactions with synthetic
 selection findings on real old images; these are not a full live CVE
 remediation acceptance test in the deployment's network environment.
 
@@ -514,3 +516,27 @@ Trivy DB vulnerability-source implementations. A major-release-only lookup
 or generic dpkg/APK comparison is not valid for RPM. No RPM threshold
 verdict is emitted until the corresponding exact native inventory,
 namespace and advisory-entry contracts are implemented and tested.
+
+
+### AlmaLinux and Rocky Linux direct DB evidence
+
+For focused AlmaLinux 9 and Rocky Linux 9 scans, the reader selects only the
+matching distribution's advisory buckets and validates the package's binary
+name, epoch, version, release, architecture and module stream. The advisory
+key is the binary name or the module-qualified binary name, not the source
+RPM. Public-key pseudo-packages are excluded from both inventories. Ambiguous
+installed identities and incomplete module labels are rejected rather than
+silently guessed.
+
+Rocky entries with architecture constraints are selected for the package's
+exact architecture; entries for another architecture cannot prove a fix.
+Legacy simple thresholds are supported when the record format is recognized.
+Native RPM labelCompare compares EVR in bounded network-disabled batches.
+Unknown shapes and missing thresholds remain unresolved. The report explicitly
+labels RPM version evidence as binary EVR, while preserving the existing
+serialized review fields for compatibility. The native patch engine remains
+unchanged. The independent vendor-verification adapter for RPM is not yet
+implemented. Oracle Linux flavor-specific evaluation and Red Hat CPE/NVR
+mapping remain separate outstanding work. CI fixtures exercise real old Alma
+and Rocky images; their latest integration results must pass before treating
+these adapters as validated.
