@@ -13,6 +13,9 @@ import subprocess
 
 from . import fix_discovery as vendor, scan_evidence, severity_scope
 
+from . import alpine_db_identity as alpine
+
+ALPINE_BUCKET = re.compile(r"alpine ([0-9]+\.[0-9]+)", re.I)
 BUCKET = re.compile(r"debian ([0-9]+)", re.I)
 UBUNTU_BUCKET = re.compile(r"ubuntu ([0-9]+\.[0-9]+)", re.I)
 DIGEST = re.compile(r"[a-f0-9]{64}")
@@ -24,14 +27,17 @@ def target(report):
     version = str(os.get("Name", ""))
     release = version.split(".")[0] if family == "debian" else ".".join(version.split(".")[:2])
     matches = [t for t in report["Results"] if t.get("Class") == "os-pkgs" and t.get("Type") == family]
+    if os.get("Supplier") or os.get("extended") or os.get("Extended"):
+        raise ValueError("Extended or third-party OS advisory namespace unsupported")
     if len(matches) != 1 or not ((family == "debian" and release in ("12", "13"))
-                                 or (family == "ubuntu" and re.fullmatch(r"24\.04(?:\.[0-9]+)?", version))):
-        raise ValueError("V5 direct lookup supports Debian 12/13 and standard Ubuntu 24.04")
+                                 or (family == "ubuntu" and re.fullmatch(r"24\.04(?:\.[0-9]+)?", version))
+                                 or (family == "alpine" and release in alpine.RELEASES and re.fullmatch(r"3\.(22|23|24)(?:\.[0-9]+)?",version) and severity_scope.focused(report))):
+        raise ValueError("V5 direct lookup supports Debian 12/13, standard Ubuntu 24.04 and focused Alpine 3.22–3.24")
     return release, matches[0]
 
 
-def identity(index, name, version=None):
-    if not isinstance(name, str) or not vendor.NAME.fullmatch(name):
+def identity(index, name, version=None, *, family="debian"):
+    if not isinstance(name, str) or not (alpine.NAME if family=="alpine" else vendor.NAME).fullmatch(name):
         return None
     bare, _, arch = name.partition(":")
     rows = {p for p in index.get(bare, set()) if
@@ -45,10 +51,11 @@ def lookup_packages(original, final):
     packages = set()
     for report in (original, final):
         _, t = target(report)
-        index=vendor.package_index(t)
+        family=report["Metadata"]["OS"]["Family"]
+        index=alpine.package_index(t) if family=="alpine" else vendor.package_index(t)
         if severity_scope.focused(report):
             for v in t.get("Vulnerabilities") or []:
-                matched=identity(index,v["PkgName"],v["InstalledVersion"])
+                matched=identity(index,v["PkgName"],v["InstalledVersion"],family=family)
                 if matched:
                     packages.add(matched[1])
         else:
@@ -64,7 +71,7 @@ def read_db(executable, db_path, packages, expected_hash, *, family="debian"):
     db_path = str(Path(db_path).resolve(strict=True))
     if not isinstance(expected_hash, str) or not DIGEST.fullmatch(expected_hash):
         raise ValueError("Frozen snapshot hash is required")
-    if family not in ("debian","ubuntu"):
+    if family not in ("debian","ubuntu","alpine"):
         raise ValueError("Unsupported DB family")
     args = [executable, "--db", db_path, "--packages", ",".join(packages)]
     if family != "debian":
@@ -87,12 +94,14 @@ def assess(original, final, lookup, expected_hash):
     family = original["Metadata"]["OS"]["Family"]
     if release != final_release or family != final["Metadata"]["OS"]["Family"]:
         raise ValueError("OS release or distribution changed")
-    bucket = BUCKET if family == "debian" else UBUNTU_BUCKET
+    bucket = {"debian":BUCKET,"ubuntu":UBUNTU_BUCKET,"alpine":ALPINE_BUCKET}[family]
     if (not isinstance(expected_hash, str) or not DIGEST.fullmatch(expected_hash)
             or lookup.get("db_sha256") != expected_hash or lookup.get("db_schema") != 2
             or lookup.get("verdict") != "evidence_only"):
         raise ValueError("DB evidence does not match frozen scan snapshot")
-    ai, bi = vendor.package_index(a), vendor.package_index(b)
+    index=alpine.package_index if family=="alpine" else vendor.package_index
+    valid_version=alpine.VERSION if family=="alpine" else vendor.VERSION
+    ai, bi = index(a), index(b)
     records = defaultdict(list)
     source_advisories = defaultdict(set)
     for record in lookup["records"]:
@@ -110,10 +119,10 @@ def assess(original, final, lookup, expected_hash):
             # Debian records, not alternate range/architecture formats.
             unsupported = any(raw.get(k) for k in ("Entries","Arches","OSes","AffectedVersion",
                                "VulnerableVersions","PatchedVersions","UnaffectedVersions","Custom"))
-            if unsupported or not isinstance(fixed,str) or (fixed and (not vendor.VERSION.fullmatch(fixed) or fixed == "0")):
+            if unsupported or not isinstance(fixed,str) or (fixed and (not valid_version.fullmatch(fixed) or fixed == "0")):
                 met = None
             else:
-                met = vendor.ge(version, fixed) if fixed else None
+                met = ge(version, fixed) if fixed else None
             result.append({"release": rel, "fixed_source_version": fixed,
                            "threshold_met": met, "same_release": rel == release,
                            "raw_status": raw.get("Status"),"unsupported_advisory_format":bool(unsupported)})
@@ -140,11 +149,27 @@ def assess(original, final, lookup, expected_hash):
         return out
 
     af, bf = group(a), group(b)
+    ge=vendor.ge
+    if family=="alpine":
+        pairs=set()
+        for name,advisory in af.keys() | bf.keys():
+            old=identity(ai,name,family=family)
+            new=identity(bi,name,family=family)
+            if old and new:
+                for n in (0,2):
+                    pairs.update(((old[n],new[n]),(new[n],old[n])))
+            for ident in (old,new):
+                if ident:
+                    for _,raw in records.get((ident[1],advisory),[]):
+                        fixed=raw.get("FixedVersion")
+                        if isinstance(fixed,str) and valid_version.fullmatch(fixed) and fixed!="0":
+                            pairs.add((ident[2],fixed))
+        ge=alpine.comparison(final["_appsec"]["image_id"],pairs)
     rows = []
     for name, advisory in sorted(af.keys() | bf.keys()):
         old, new = af.get((name, advisory), []), bf.get((name, advisory), [])
-        before = identity(ai, name)
-        after = identity(bi, name)
+        before = identity(ai, name,family=family)
+        after = identity(bi, name,family=family)
         row = {"package": name, "advisory_id": advisory, "before_occurrences": len(old),
                "after_occurrences": len(new), "before_reported_versions": sorted(set(old)),
                "after_reported_versions": sorted(set(new)), "before_identity": before,
@@ -157,8 +182,8 @@ def assess(original, final, lookup, expected_hash):
             state = "identity_or_coverage_unknown"
         else:
             def version_change(old_version, new_version):
-                if vendor.ge(new_version, old_version):
-                    return "unchanged" if vendor.ge(old_version, new_version) else "upgraded"
+                if ge(new_version, old_version):
+                    return "unchanged" if ge(old_version, new_version) else "upgraded"
                 return "downgraded"
             row["source_version_change"] = version_change(before[2], after[2])
             row["binary_version_change"] = version_change(before[0], after[0])
@@ -341,9 +366,13 @@ def native_inventory(image):
 
 
 def verify_inventory(report):
-    _, t = target(report)
-    native = native_inventory(report["_appsec"]["image_id"])
-    scanner = vendor.package_index(t)
+    release, t = target(report)
+    if report["Metadata"]["OS"]["Family"]=="alpine":
+        native=alpine.native_inventory(report["_appsec"]["image_id"],release)
+        scanner=alpine.package_index(t)
+    else:
+        native = native_inventory(report["_appsec"]["image_id"])
+        scanner = vendor.package_index(t)
     if native != scanner:
-        raise ValueError("Native dpkg source/binary identity differs from Trivy inventory")
+        raise ValueError("Native package source/binary identity differs from Trivy inventory")
     return {"package_identities": sum(len(v) for v in native.values()), "matches": True}
