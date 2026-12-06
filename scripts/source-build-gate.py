@@ -1,0 +1,95 @@
+"""Lab-only binary build gate. No exported artifact or installed fix proof."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+
+MAX_DEBS = 128
+MAX_DEB_BYTES = 512 * 1024 * 1024
+NAME = re.compile(r"[a-z0-9][a-z0-9+.-]{0,127}")
+VERSION = re.compile(r"[0-9][A-Za-z0-9.+:~-]{0,191}")
+ARCH = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+
+
+def environment():
+    return {"PATH":"/usr/bin:/bin","HOME":"/tmp","LANG":"C.UTF-8",
+            "DEB_BUILD_OPTIONS":"parallel=2","DEB_BUILD_PROFILES":"",
+            "DPKG_COLORS":"never"}
+
+
+def run(args, cwd, timeout):
+    return subprocess.run(args,cwd=cwd,env=environment(),timeout=timeout,
+                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
+
+
+def inspect_deb(path, source, version, arch):
+    if not stat.S_ISREG(path.lstat().st_mode) or not 0 < path.stat().st_size <= MAX_DEB_BYTES:
+        raise ValueError("Invalid binary archive")
+    info = subprocess.run(["dpkg-deb","-f",str(path),"Package","Version","Architecture","Source"],
+                          capture_output=True,text=True,check=True,timeout=15,env=environment()).stdout
+    fields={}
+    for line in info.splitlines():
+        key,sep,value=line.partition(": ")
+        if not sep or key in fields:
+            raise ValueError("Malformed binary metadata")
+        fields[key]=value
+    name=fields.get("Package","")
+    source_field=fields.get("Source",name)
+    if (not NAME.fullmatch(name) or fields.get("Version")!=version or
+            fields.get("Architecture") not in (arch,"all") or
+            source_field not in (source,source+" ("+version+")")):
+        raise ValueError("Unexpected binary package identity")
+    h=hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda:stream.read(1024*1024),b""):
+            h.update(block)
+    return {"package":name,"version":version,"architecture":fields["Architecture"],
+            "source":source,"file":path.name,"sha256":h.hexdigest(),"bytes":path.stat().st_size}
+
+
+def build(target, work, source, version, patches):
+    if os.getuid()!=65534:
+        raise ValueError("Build requires the disposable unprivileged sandbox")
+    result={"status":"blocked","build_attempted":False,"binaries":[],
+            "binary_exported":False,"verified_fix_count":None,"publication_authorized":False}
+    if not NAME.fullmatch(source) or not VERSION.fullmatch(version):
+        raise ValueError("Invalid source identity")
+    if not patches or any(p["status"]!="applied_to_disposable_source" for p in patches):
+        return {**result,"reason":"Incomplete patch application"}
+    # Distinct local version prevents confusion with the official unmodified archive.
+    local=version+"+appsec1"
+    if not VERSION.fullmatch(local):
+        raise ValueError("Local version exceeds limit")
+    try:
+        arch=subprocess.run(["dpkg","--print-architecture"],check=True,capture_output=True,
+                            text=True,timeout=10,env=environment()).stdout.strip()
+        if not ARCH.fullmatch(arch):
+            raise ValueError("Invalid build architecture")
+        changelog=target/"debian/changelog"
+        if changelog.is_symlink() or not changelog.is_file() or changelog.stat().st_size>16*1024*1024:
+            raise ValueError("Invalid source changelog")
+        old=changelog.read_text(encoding="utf-8")
+        if not old.startswith(source+" ("+version+") "):
+            raise ValueError("Source changelog does not match verified identity")
+        header=(source+" ("+local+") UNRELEASED; urgency=medium\n\n"
+                "  * Disposable AppSec patch trial; not an official distribution build.\n\n"
+                " -- AppSec Lab <lab@example.invalid>  Sun, 06 Dec 2026 00:00:00 +0000\n\n")
+        changelog.write_text(header+old,encoding="utf-8")
+        if run(["dpkg-checkbuilddeps"],target,30):
+            return {**result,"reason":"Build dependencies unavailable in preloaded image"}
+        if list(work.glob("*.deb")):
+            raise ValueError("Unexpected pre-existing binary archives")
+        result["build_attempted"]=True
+        if run(["dpkg-buildpackage","-b","-us","-uc","-j2"],target,1200):
+            return {**result,"status":"failed","reason":"dpkg-buildpackage failed"}
+        files=sorted(work.glob("*.deb"))
+        if not 1<=len(files)<=MAX_DEBS:
+            raise ValueError("Unexpected binary count")
+        binaries=[inspect_deb(p,source,local,arch) for p in files]
+        if len({(p["package"],p["architecture"]) for p in binaries})!=len(binaries):
+            raise ValueError("Duplicate output package identity")
+        return {**result,"status":"built","local_version":local,"architecture":arch,"binaries":binaries}
+    except (OSError,ValueError,subprocess.SubprocessError) as exc:
+        return {**result,"status":"failed","reason":type(exc).__name__}

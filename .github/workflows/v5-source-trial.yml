@@ -5,6 +5,7 @@ on:
     paths:
       - 'scripts/source-patch-trial.py'
       - 'scripts/verify-source-bundle.py'
+      - 'scripts/source-build-gate.py'
       - 'tests/integration_v5_source_trial.sh'
       - '.github/workflows/v5-source-trial.yml'
   workflow_dispatch:
@@ -20,7 +21,7 @@ jobs:
         run: |
           docker build -t appsec-ci-source-trial - <<'DOCKER'
           FROM debian:13-slim
-          RUN apt-get update && apt-get install -y --no-install-recommends python3 dpkg-dev gpgv git xz-utils && rm -rf /var/lib/apt/lists/*
+          RUN apt-get update && apt-get install -y --no-install-recommends python3 dpkg-dev gpgv git xz-utils build-essential debhelper fakeroot && rm -rf /var/lib/apt/lists/*
           DOCKER
       - name: Generate and exercise signed source fixture
         run: bash tests/integration_v5_source_trial.sh

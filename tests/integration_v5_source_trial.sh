@@ -28,12 +28,14 @@ Section: misc
 Priority: optional
 Maintainer: AppSec Synthetic CI <ci@example.invalid>
 Standards-Version: 4.7.0
+Build-Depends: debhelper-compat (= 13)
 
 Package: lab
 Architecture: all
 Description: synthetic test fixture
 EOF
-printf '#!/usr/bin/make -f\n' > "$work/lab-1.0/debian/rules"
+printf '#!/usr/bin/make -f\n%%:\n\tdh $@\n' > "$work/lab-1.0/debian/rules"
+printf 'example.txt usr/share/lab/\n' > "$work/lab-1.0/debian/install"
 chmod +x "$work/lab-1.0/debian/rules"
 mv "$work/bundle/lab_1.0.orig.tar.gz" "$work/"
 (cd "$work" && dpkg-source -b lab-1.0)
@@ -62,6 +64,16 @@ assert r['status']=='all_patches_applied'
 assert r['patches'][0]['status']=='applied_to_disposable_source'
 assert r['verified_fix_count'] is None and not r['publication_authorized']
 print('PASS signed synthetic source extraction and isolated patch application')
+PY
+python3 "$root/scripts/source-patch-trial.py" --build --image "$image" --dsc "$work/bundle/lab_1.0-1.dsc" --keyring "$work/keyring.gpg" --fingerprint "$fingerprint" --source lab --version 1.0-1 --patches "$work/patches" > "$work/build.json"
+python3 - "$work/build.json" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+assert r['status']=='disposable_build_completed',r
+assert r['build']['status']=='built' and r['build']['local_version']=='1.0-1+appsec1'
+assert any(p['package']=='lab' and p['version']=='1.0-1+appsec1' for p in r['build']['binaries'])
+assert not r['build']['binary_exported'] and r['verified_fix_count'] is None
+print('PASS disposable Debian binary package compilation')
 PY
 printf '\n#tampered\n' >> "$work/patches/fix.patch"
 if python3 "$root/scripts/source-patch-trial.py" --image "$image" --dsc "$work/bundle/lab_1.0-1.dsc" --keyring "$work/keyring.gpg" --fingerprint "$fingerprint" --source lab --version 1.0-1 --patches "$work/patches"; then

@@ -1,4 +1,4 @@
-"""Offline isolated Debian source patch trial. No package build or fix credit."""
+"""Offline isolated Debian source patch trial and optional disposable build. No fix credit."""
 import argparse
 import hashlib
 import json
@@ -57,7 +57,7 @@ def command(args, cwd, timeout):
                           stderr=subprocess.DEVNULL,timeout=timeout).returncode
 
 
-def trial(dsc,keyring,fingerprint,source,version,patchdir,work):
+def trial(dsc,keyring,fingerprint,source,version,patchdir,work,build=False):
     """Run inside disposable sandbox only. Inputs are copied and reverified."""
     verify = runpy.run_path(str(SCRIPTS/"verify-source-bundle.py"))["verify"]
     if not DSC_NAME.fullmatch(dsc.name):
@@ -94,10 +94,16 @@ def trial(dsc,keyring,fingerprint,source,version,patchdir,work):
         if status!="applied_to_disposable_source":
             break
     complete=len(results)==len(patches) and all(r["status"]=="applied_to_disposable_source" for r in results)
-    return {"schema":"appsec.source-patch-trial/v1","status":"all_patches_applied" if complete else "review_required",
+    result={"schema":"appsec.source-patch-trial/v1","status":"all_patches_applied" if complete else "review_required",
             "bundle":evidence,"patches":results,"unattempted_patches":len(patches)-len(results),
             "patch_origin_verified":False,"build_performed":False,"binary_provenance_verified":False,
             "verified_fix_count":None,"publication_authorized":False}
+    if complete and build:
+        build_code = runpy.run_path(str(SCRIPTS/"source-build-gate.py"))
+        result["build"] = build_code["build"](target,work,source,version,results)
+        result["build_performed"] = result["build"]["build_attempted"]
+        result["status"] = "disposable_build_completed" if result["build"]["status"]=="built" else "build_review_required"
+    return result
 
 
 def mount(path,target):
@@ -117,17 +123,17 @@ def launch(a):
     cmd=["docker","run","--rm","--pull=never","--name",name,
          "--network","none","--read-only","--cap-drop","ALL",
          "--security-opt","no-new-privileges:true","--user","65534:65534",
-         "--pids-limit","96","--memory","2g","--cpus","2",
-         "--tmpfs","/work:rw,nosuid,nodev,noexec,size=3g,mode=1777",
+         "--pids-limit","192" if a.build else "96","--memory","4g" if a.build else "2g","--cpus","2",
+         "--tmpfs","/work:rw,nosuid,nodev,"+("exec,size=6g" if a.build else "noexec,size=3g")+",mode=1777",
          "--tmpfs","/tmp:rw,nosuid,nodev,noexec,size=128m,mode=1777",
          *mount(dsc.parent,"/bundle"),*mount(a.keyring,"/keys.gpg"),
          *mount(a.patches,"/patches"),*mount(SCRIPTS,"/scripts"),
          "--entrypoint","python3",a.image,"/scripts/source-patch-trial.py",
          "--inside","--dsc","/bundle/"+dsc.name,"--keyring","/keys.gpg",
          "--fingerprint",a.fingerprint,"--source",a.source,"--version",a.version,
-         "--patches","/patches"]
+         "--patches","/patches",*(["--build"] if a.build else [])]
     try:
-        return subprocess.run(cmd,timeout=900,check=False).returncode
+        return subprocess.run(cmd,timeout=1800 if a.build else 900,check=False).returncode
     finally:
         subprocess.run(["docker","rm","-f",name],timeout=15,check=False,
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -138,6 +144,7 @@ def main():
     for arg in ("dsc","keyring","fingerprint","source","version","patches"):
         p.add_argument("--"+arg,required=True)
     p.add_argument("--image",help="Trusted local Debian lab image immutable ID")
+    p.add_argument("--build",action="store_true",help="Opt in to executing reviewed packaging code in disposable sandbox")
     p.add_argument("--inside",action="store_true",help=argparse.SUPPRESS)
     a=p.parse_args()
     if not a.inside:
@@ -145,9 +152,9 @@ def main():
     if os.getuid()!=65534:
         raise ValueError("Sandbox must run as unprivileged UID 65534")
     with tempfile.TemporaryDirectory(dir="/work") as tmp:
-        result=trial(Path(a.dsc),Path(a.keyring),a.fingerprint,a.source,a.version,Path(a.patches),Path(tmp))
+        result=trial(Path(a.dsc),Path(a.keyring),a.fingerprint,a.source,a.version,Path(a.patches),Path(tmp),build=a.build)
         print(json.dumps(result,indent=2))
-        return 0 if result["status"]=="all_patches_applied" else 2
+        return 0 if result["status"] in ("all_patches_applied","disposable_build_completed") else 2
 
 
 if __name__=="__main__":
