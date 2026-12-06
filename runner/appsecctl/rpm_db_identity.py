@@ -3,7 +3,7 @@ from collections import defaultdict
 import re
 from . import apt_optimization as apt
 
-FAMILIES={"alma":"almalinux","rocky":"rocky"}
+FAMILIES={"alma":"almalinux","rocky":"rocky","oracle":"ol"}
 NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9+_.-]{0,127}")
 PART=r"[A-Za-z0-9][A-Za-z0-9+_.~^]{0,191}"
 VERSION=re.compile(r"(?:[0-9]+:)?"+PART+"-"+PART)
@@ -45,6 +45,7 @@ def key(name,label,release):
 
 
 def package_index(target):
+    family=target.get("Type")
     rows=defaultdict(set)
     for p in target.get("Packages") or []:
         name=p.get("Name")
@@ -54,7 +55,7 @@ def package_index(target):
         arch=p.get("Arch")
         if arch not in ARCHES:
             raise ValueError("Unsupported RPM architecture")
-        k=key(name,p.get("Modularitylabel",""),p["Release"])
+        k=key(name,"" if family=="oracle" else p.get("Modularitylabel",""),p["Release"]) if family!="oracle" else oracle_key(name)
         rows[name].add((version,k,version,arch))
     if not rows or any(len(v)!=1 for v in rows.values()):
         raise ValueError("Missing or ambiguous RPM package identities")
@@ -72,26 +73,50 @@ def native_inventory(image,family):
         if not e.isdigit() or a not in ARCHES or name in rows:
             raise ValueError("Invalid or ambiguous native RPM identity")
         version=evr(int(e),v,r)
-        k=key(name,"" if label=="(none)" else label,r)
+        k=oracle_key(name) if family=="oracle" else key(name,"" if label=="(none)" else label,r)
         rows[name].add((version,k,version,a))
     if not rows:
         raise ValueError("Empty native RPM inventory")
     return rows
 
 
-def advisory_entries(raw,family,arch):
+def oracle_key(name):
+    if not isinstance(name,str) or not NAME.fullmatch(name):
+        raise ValueError("Invalid Oracle binary name")
+    return name
+
+
+def flavor(value):
+    value=value.lower()
+    if value.endswith("_fips"):
+        return "fips"
+    if any(part.startswith("ksplice") for part in value.split(".")):
+        return "ksplice"
+    return "normal"
+
+
+def advisory_entries(raw,family,arch,installed=None):
     if not isinstance(raw,dict):
         raise ValueError("Malformed RPM advisory")
     entries=raw.get("Entries")
     if not entries:
+        # Oracle's legacy primary value has no architecture binding.
+        if family=="oracle":
+            return [{"UnsupportedRPM":True}]
         return [raw]
-    if family!="rocky" or not isinstance(entries,list):
+    if family not in ("rocky","oracle") or not isinstance(entries,list):
         return [{"UnsupportedRPM":True}]
     selected=[]
     for entry in entries:
         if not isinstance(entry,dict) or not isinstance(entry.get("Arches"),list) or not all(isinstance(a,str) for a in entry["Arches"]):
             return [{"UnsupportedRPM":True}]
         if arch in entry["Arches"]:
+            if family=="oracle":
+                fixed=entry.get("FixedVersion")
+                if not isinstance(fixed,str) or not VERSION.fullmatch(fixed) or not installed:
+                    return [{"UnsupportedRPM":True}]
+                if flavor(fixed)!=flavor(split(installed)[2]):
+                    continue
             selected.append({k:v for k,v in entry.items() if k!="Arches"})
     return selected
 
