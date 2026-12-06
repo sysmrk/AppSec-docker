@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from . import alpine_discovery as discovery, approved_binaries as ab
 from . import apt_optimization as apt, backport_trial, independent_scan, job_watch
-from . import native_apt, remediation_audit as audit
+from . import native_apt, remediation_audit as audit, severity_scope
 from .workflow_control import StopRequested
 
 RELEASE="3.22"
@@ -94,6 +94,24 @@ def parse_inventory(output):
         raise ValueError("Incomplete APK inventory")
     return {"packages":rows,"world_sha256":state["@@WORLD"],"repositories_sha256":state["@@REPOSITORIES"]}
 
+def focused_targets(report,image,rows):
+    if report["_appsec"]["image_id"]!=image:
+        raise ValueError("Alpine report identity mismatch")
+    severity_scope.validate(report)
+    targets=[t for t in report["Results"] if t.get("Class")=="os-pkgs" and t.get("Type")=="alpine"]
+    if len(targets)!=1:
+        raise ValueError("Expected one Alpine OS target")
+    selected=set()
+    for finding in targets[0].get("Vulnerabilities") or []:
+        name=finding["PkgName"]
+        if not NAME.fullmatch(name) or name not in rows or rows[name]["version"]!=finding["InstalledVersion"]:
+            raise ValueError("Unmatched HIGH/CRITICAL Alpine package identity")
+        selected.add(name)
+    if not selected:
+        raise audit.scan_evidence.NoFixableOS("No HIGH/CRITICAL Alpine OS targets")
+    return sorted(selected)
+
+
 def changes(output,rows):
     parsed=discovery.parse(output)
     if parsed["status"]!="completed":
@@ -121,6 +139,8 @@ trap 'rm -rf "$work"' EXIT
 test ! -e /tmp/appsec-apk-output
 mkdir -p "$work/cache" /tmp/appsec-apk-output/x86_64
 repository="$3/v$1/main"
+release_format="$2"
+shift 3
 printf '%s\n' "$repository" > "$work/repositories"
 apk_safe() {
     apk --keys-dir /tmp/appsec-apk-keys --repositories-file "$work/repositories" --cache-dir "$work/cache" --no-progress "$@"
@@ -128,11 +148,15 @@ apk_safe() {
 echo "APK_STAGE: update signed index" >&2
 apk_safe update >&2
 echo "APK_STAGE: preserve signed index" >&2
-if test "$2" = 2; then
-    set -- "$work/cache"/APKINDEX.*.tar.gz
-    test "$#" -eq 1
-    test -f "$1"
-    cp "$1" /tmp/appsec-apk-output/x86_64/APKINDEX.tar.gz
+if test "$release_format" = 2; then
+    # Keep positional parameters as the requested package roots.
+    index_count=0
+    for index in "$work/cache"/APKINDEX.*.tar.gz; do
+        test -f "$index"
+        index_count=$((index_count+1))
+        cp "$index" /tmp/appsec-apk-output/x86_64/APKINDEX.tar.gz
+    done
+    test "$index_count" -eq 1
 else
     # APK v3 on these releases still serves signed v2 index/package format.
     # The local APK solver validates that index; never bypass signature checks.
@@ -140,7 +164,7 @@ else
 fi
 printf '%s\n' /tmp/appsec-apk-output > "$work/local-repositories"
 echo "APK_STAGE: simulate transaction against frozen local index" >&2
-apk --keys-dir /tmp/appsec-apk-keys --repositories-file "$work/local-repositories" --cache-dir "$work/cache" --no-network --no-progress upgrade --simulate --no-self-upgrade > "$work/plan"
+apk --keys-dir /tmp/appsec-apk-keys --repositories-file "$work/local-repositories" --cache-dir "$work/cache" --no-network --no-progress upgrade --simulate --no-self-upgrade "$@" > "$work/plan"
 cat "$work/plan"
 echo '@@COMPLETE'
 echo "APK_STAGE: validate transaction" >&2
@@ -168,7 +192,9 @@ apk --keys-dir /tmp/appsec-apk-keys verify /tmp/appsec-apk-output/x86_64/*.apk >
 test "$(du -sk /tmp/appsec-apk-output | cut -f1)" -le 524288
 '''
 
-def stage(image,keys,dest,rows,release=RELEASE,*,repository=None):
+def stage(image,keys,dest,rows,release=RELEASE,*,repository=None,targets=None):
+    if targets is not None and (not targets or any(not NAME.fullmatch(n) or n not in rows for n in targets)):
+        raise ValueError("Invalid Alpine package roots")
     repository=repository or next(iter(apt.package_mirrors.alpine().values()))
     if repository not in apt.package_mirrors.alpine().values():
         raise ValueError("Alpine mirror not allowed in active region")
@@ -178,9 +204,9 @@ def stage(image,keys,dest,rows,release=RELEASE,*,repository=None):
             keydir=Path(tmp)/"keys";keydir.mkdir()
             for k,data in keys.items():
                 (keydir/k).write_bytes(data)
-            apt.run(["docker","create","--name",name,"--pull=never","--user","0:0",
+            apt.run(["docker","create","--name",name,"--pull=never","--network",apt.package_network(),"--user","0:0",
                      "--security-opt","no-new-privileges:true","--pids-limit","128","--memory","1g",
-                     "--entrypoint","/bin/sh",image,"-ec",STAGE,"stage",release,SUPPORTED[release][0],repository],60)
+                     "--entrypoint","/bin/sh",image,"-ec",STAGE,"stage",release,SUPPORTED[release][0],repository,*(targets or [])],60)
             apt.run(["docker","cp",str(keydir),name+":/tmp/appsec-apk-keys"],30)
             try:
                 output=apt.run(["docker","start","-a",name],420)
@@ -222,6 +248,8 @@ def build(image,report,root=ROOT):
     release=release_for(report)
     trust,keys=policy(root,release)
     before=inventory(image,release)
+    focused=severity_scope.focused(report)
+    targets=focused_targets(report,image,before["packages"]) if focused else None
     uid=uuid4().hex
     tag="appsec-lab/apk-base:"+uid
     output="appsec-lab/apk-upgraded:"+uid
@@ -232,9 +260,9 @@ def build(image,report,root=ROOT):
             repo=ctx/"repository";repo.mkdir()
             job_watch.emit("apk_plan")
             updates,provider,repository,attempts=apt.package_mirrors.try_ordered(
-                apt.package_mirrors.alpine(),lambda name,url:stage(image,keys,repo,before["packages"],release,repository=url))
+                apt.package_mirrors.alpine(),lambda name,url:stage(image,keys,repo,before["packages"],release,repository=url,targets=targets))
             if not updates:
-                return None,{"status":"no_updates","backend":"native_apk","release":release,"mirror":provider,"repository":repository,"mirror_attempts":attempts,"publication_authorized":False}
+                return None,{"status":"no_updates","backend":"native_apk","release":release,"target_packages":targets,"mirror":provider,"repository":repository,"mirror_attempts":attempts,"publication_authorized":False}
             hashes=verify_stage(repo,updates)
             if policy(root,release)[0]!=trust:
                 raise ValueError("Alpine trust policy changed")
@@ -251,11 +279,14 @@ def build(image,report,root=ROOT):
                 "work=$(mktemp -d); trap 'rm -rf \"$work\"' EXIT; mkdir \"$work/cache\"; "
                 "printf '%s\\n' /tmp/appsec-repository > \"$work/repositories\"; "
                 "apk --keys-dir /tmp/appsec-keys verify /tmp/appsec-repository/x86_64/*.apk; "
-                "apk --keys-dir /tmp/appsec-keys --repositories-file \"$work/repositories\" --cache-dir \"$work/cache\" --no-network upgrade --no-self-upgrade\n")
+                "apk --keys-dir /tmp/appsec-keys --repositories-file \"$work/repositories\" --cache-dir \"$work/cache\" --no-network upgrade --no-self-upgrade"+(" "+" ".join(targets) if focused else "")+"\n")
             plan={"backend":"native_apk","release":release,"image_id":image,"updates":updates,"inventory":before,
                   "mirror":provider,"repository":repository,"mirror_attempts":attempts,
                   "key_policy_sha256":trust,"signed_index_sha256":hashes["APKINDEX.tar.gz"],"archives_sha256":hashes,
                   "publication_authorized":False}
+            if focused:
+                plan.update(selection_scope="critical_high_and_required_dependencies",target_packages=targets,
+                            unchanged_target_packages=sorted(set(targets)-set(updates)))
             plan["plan_sha256"]=apt.plan_digest(plan)
             apt.run(["docker","tag",image,tag])
             job_watch.emit("apk_build")
@@ -279,7 +310,9 @@ def build(image,report,root=ROOT):
             subprocess.run(["docker","image","rm",output],check=False,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 def attempt(image,report):
-    if not enabled() or not independent_scan.enabled():
+    focused=severity_scope.focused(report)
+    trivy_only=focused and backport_trial.v5_trivy_only()
+    if not enabled() or (not independent_scan.enabled() and not trivy_only):
         return None,{"status":"blocked","backend":"native_apk","message":"APK trial and independent scan must be enabled","publication_authorized":False}
     candidate=None
     accepted=False
@@ -289,14 +322,16 @@ def attempt(image,report):
             return None,plan
         from .optimization import offline_compare
         reports,hashes,scanner=offline_compare([image,candidate["candidate_image_id"]],report["_appsec"]["scanner_image"])
-        a,_,_=independent_scan.scan(image,reports[0]["raw_report"])
-        b,_,_=independent_scan.scan(candidate["candidate_image_id"],reports[1]["raw_report"])
-        result=backport_trial.gate(reports,a,b)
+        a,b={},{}
+        if not trivy_only:
+            a,_,_=independent_scan.scan(image,reports[0]["raw_report"])
+            b,_,_=independent_scan.scan(candidate["candidate_image_id"],reports[1]["raw_report"])
+        result=backport_trial.gate(reports,a,b,allow_version_only=focused,trivy_only=trivy_only)
         result.update(trivy_db_files_sha256=hashes,trivy_image_id=scanner,independent_db_files_sha256=a.get("db_files_sha256"))
         plan["validation"]=result
         plan["status"]=result["status"]
         job_watch.checkpoint()
-        if result["status"]=="selected_local_candidate":
+        if result["status"]=="selected_local_candidate" or (focused and result["status"]=="selected_local_version_only"):
             accepted=True
             return candidate,plan
         return None,plan
