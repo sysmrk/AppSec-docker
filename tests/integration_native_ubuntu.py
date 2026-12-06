@@ -20,6 +20,26 @@ def main():
         assert all(after[n]["version"]==v["after"] for n,v in plan["updates"].items())
         assert not candidate["publication_authorized"]
         print("Real Ubuntu signed offline upgrades:",len(plan["updates"]))
+        backport_trial.cleanup(candidate)
+        candidate=None
+        # The synthetic finding selects one installed package with a known
+        # available upgrade; the APT transaction and installed bytes are real.
+        from appsecctl import severity_scope
+        target=next((n for n in ("libssl3t64","libc6","base-files") if n in plan["updates"]),sorted(plan["updates"])[0])
+        scoped={**report,"_appsec":{"image_id":image,"scope":severity_scope.FOCUSED},
+                "Results":[{"Class":"os-pkgs","Type":"ubuntu","Vulnerabilities":[
+                    {"PkgName":target,"InstalledVersion":before[target]["version"],"Severity":"HIGH","VulnerabilityID":"CVE-2099-1111"}]}]}
+        with patch.object(ubuntu.audit,"verified",return_value=True),patch.dict("os.environ",{"APPSEC_V5_NATIVE_TEST":"true","APPSEC_V4_FLEET_TEST":"true"}):
+            plan=ubuntu.plan(image,scoped)
+            assert plan["target_packages"]==[target] and target in plan["updates"]
+            assert plan["selection_scope"]=="critical_high_and_required_dependencies"
+            candidate=ubuntu.build(plan)
+        final=apt.inventory(candidate["candidate_image_id"])
+        assert apt.inventory(image)==before
+        assert set(final)==set(before)
+        assert all(final[n]["version"]==plan["updates"].get(n,{}).get("after",v["version"]) for n,v in before.items())
+        print("Real targeted Ubuntu signed offline upgrade:",target,len(plan["updates"]),"exact updated packages")
+
     except subprocess.CalledProcessError as exc:
         print((exc.stderr or "")[-4096:])
         print((exc.stdout or "")[-4096:])
