@@ -41,3 +41,42 @@ class UbuntuTrialTests(unittest.TestCase):
         with patch.object(u,"enabled",return_value=False),patch.object(u,"plan") as plan:
             self.assertEqual(u.attempt("image",{})[1]["status"],"blocked")
             plan.assert_not_called()
+
+    def test_focused_target_selection_without_fixed_version(self):
+        from appsecctl import severity_scope
+        image="sha256:"+"a"*64
+        raw={"_appsec":{"image_id":image,"scope":severity_scope.FOCUSED},
+             "Results":[{"Class":"os-pkgs","Type":"ubuntu","Vulnerabilities":[
+                {"PkgName":"libc6","InstalledVersion":"2.39-0ubuntu1","Severity":"HIGH","FixedVersion":""},
+                {"PkgName":"libc6","InstalledVersion":"2.39-0ubuntu1","Severity":"CRITICAL","FixedVersion":""}]}]}
+        rows={"libc6":{"version":"2.39-0ubuntu1"},"bash":{"version":"5.2"}}
+        self.assertEqual(u.focused_targets(raw,image,rows),["libc6"])
+        raw["Results"][0]["Vulnerabilities"][0]["InstalledVersion"]="wrong"
+        with self.assertRaises(ValueError):
+            u.focused_targets(raw,image,rows)
+        raw["Results"][0]["Vulnerabilities"][0]["Severity"]="LOW"
+        with self.assertRaises(RuntimeError):
+            u.focused_targets(raw,image,rows)
+
+    def test_targeted_scripts_never_use_global_upgrade(self):
+        for script in (u.TARGET_PLAN,u.TARGET_DOWNLOAD):
+            self.assertIn('apt-get -s --no-remove --only-upgrade --no-install-recommends install "$@"',script)
+            self.assertNotIn("apt-get -s --no-remove upgrade",script)
+        self.assertIn("cmp -s",u.TARGET_DOWNLOAD)
+        self.assertIn("apt-get download",u.TARGET_DOWNLOAD)
+
+    def test_targeted_plan_uses_only_vulnerable_roots(self):
+        from appsecctl import severity_scope
+        image="sha256:"+"a"*64
+        raw={"Metadata":{"OS":{"Family":"ubuntu","Name":"24.04"}},
+             "_appsec":{"image_id":image,"scope":severity_scope.FOCUSED},
+             "Results":[{"Class":"os-pkgs","Type":"ubuntu","Vulnerabilities":[
+                {"PkgName":"libc6","InstalledVersion":"2.39-0ubuntu1","Severity":"HIGH","FixedVersion":""}]}]}
+        rows={"libc6":{"version":"2.39-0ubuntu1"},"libc-bin":{"version":"2.39-0ubuntu1"},"bash":{"version":"5.2"}}
+        output="Inst libc6 [2.39-0ubuntu1] (2.39-0ubuntu2 Ubuntu:24.04 [amd64])\nInst libc-bin [2.39-0ubuntu1] (2.39-0ubuntu2 Ubuntu:24.04 [amd64])\n2 upgraded, 0 newly installed, 0 to remove and 1 not upgraded."
+        with patch.object(u.audit,"verified",return_value=True),patch.object(u.apt,"inspect",return_value={"Config":{"User":""}}),patch.object(u.apt,"inventory",return_value=rows),patch.object(u.apt,"container",return_value="libc6 install"),patch.object(u,"_probe",return_value=output) as probe,patch.dict("os.environ",{"APPSEC_PACKAGE_REGION":"global"}):
+            plan=u.plan(image,raw)
+        probe.assert_called_once_with(image,u.ENDPOINTS,targets=["libc6"])
+        self.assertEqual(plan["target_packages"],["libc6"])
+        self.assertEqual(set(plan["updates"]),{"libc6","libc-bin"})
+        self.assertNotIn("bash",plan["updates"])
