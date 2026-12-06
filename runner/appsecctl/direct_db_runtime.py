@@ -76,8 +76,14 @@ def unavailable(reason):
 
 def compare(original, patched):
     a, b = original["raw_report"], patched["raw_report"]
-    if any((r.get("Metadata",{}).get("OS") or {}).get("Family")!="debian" for r in (a,b)):
-        return unavailable("Direct DB adapter currently supports Debian only; scoped raw Trivy comparison remains available")
+    families={(r.get("Metadata",{}).get("OS") or {}).get("Family") for r in (a,b)}
+    if len(families)!=1 or not families<= {"debian","ubuntu"}:
+        return unavailable("Direct DB adapter supports Debian 12/13 and standard Ubuntu 24.04 only; scoped raw Trivy comparison remains available")
+    try:
+        review.target(a)
+        review.target(b)
+    except (ValueError,KeyError,TypeError):
+        return unavailable("Unsupported OS release or missing target for direct DB review")
     ea, eb = a["_appsec"].get("direct_db_snapshot") or {}, b["_appsec"].get("direct_db_snapshot") or {}
     if ea.get("status") != "observed" or eb.get("status") != "observed":
         return unavailable("DB byte identity is missing for at least one scan")
