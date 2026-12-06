@@ -449,3 +449,25 @@ native installed inventory validation, not a purported Debian-style DB
 threshold verdict. CI tests native signed archive transactions with synthetic
 selection findings on real old images; these are not a full live CVE
 remediation acceptance test in the deployment's network environment.
+
+
+### V5 trial scan reuse
+
+A Backports trial sequence now lazily creates one private frozen Trivy DB
+snapshot. The scanner image, severity scope, immutable candidate image ID,
+platform, rootfs identities and exact DB-file SHA-256 manifest bind cached
+evidence. Up to four recent verified reports are held in memory; copies are
+returned so comparison code cannot mutate cached evidence. The next trial can
+reuse its already-scanned baseline. New candidates are actually scanned with
+a fresh working copy of the frozen DB. Changed scanner/scope or DB bytes
+fail closed. Private snapshots and cached results are released on success,
+failure or cancellation. No scan evidence is reused across workflows or for
+the separate final scan. Independent Grype/Syft scans, if configured, still
+run normally and must pass the existing gate.
+
+HTML evidence records actual trial scans, validated reuses, frozen DB
+snapshot count, archive-cache savings and elapsed trial time. For N distinct
+successful sequential trials, Trivy's expected trial scan count changes from
+2N to N+1, assuming the preceding candidate remains the next baseline.
+Actual timings and savings depend on the image, database size, storage and
+number of trials; no fixed speedup is claimed.
