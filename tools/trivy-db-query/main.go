@@ -39,13 +39,65 @@ type report struct {
 }
 
 var debianBucket = regexp.MustCompile(`(?i)^debian [0-9]+$`)
+var ubuntuBucket = regexp.MustCompile(`(?i)^ubuntu [0-9]+\.[0-9]+// Experimental evidence extractor, not a vulnerability scanner or verdict engine.
+package main
+
+import (
+ "crypto/sha256"
+ "encoding/hex"
+ "encoding/json"
+ "flag"
+ "fmt"
+ "io"
+ "os"
+ "path/filepath"
+ "regexp"
+ "sort"
+ "strings"
+ "time"
+
+ bolt "go.etcd.io/bbolt"
+)
+
+type match struct {
+ Bucket string `json:"bucket"`
+ SourcePackage string `json:"source_package"`
+ AdvisoryID string `json:"advisory_id"`
+ Raw json.RawMessage `json:"raw_advisory"`
+}
+type coverage struct {
+ Bucket string `json:"bucket"`
+ SourcePackage string `json:"source_package"`
+ PackagePresent bool `json:"package_present"`
+ Records int `json:"records"`
+}
+type report struct {
+ Schema int `json:"db_schema"`
+ SHA256 string `json:"db_sha256"`
+ Coverage []coverage `json:"coverage"`
+ Records []match `json:"records"`
+ Verdict string `json:"verdict"`
+}
+
+var debianBucket = regexp.MustCompile(`(?i)^debian [0-9]+$`)
+)
 var packageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*$`)
 
 func query(tx *bolt.Tx, packages []string) ([]coverage, []match, error) {
+ return queryFamily(tx,packages,"debian")
+}
+
+func queryFamily(tx *bolt.Tx, packages []string, family string) ([]coverage, []match, error) {
+ var matcher *regexp.Regexp
+ switch family {
+ case "debian": matcher=debianBucket
+ case "ubuntu": matcher=ubuntuBucket
+ default: return nil,nil,fmt.Errorf("unsupported distribution %q",family)
+ }
  cov := []coverage{}
  records := []match{}
  err := tx.ForEach(func(name []byte, root *bolt.Bucket) error {
-  if !debianBucket.Match(name) { return nil }
+  if !matcher.Match(name) { return nil }
   for _, pkg := range packages {
    b := root.Bucket([]byte(pkg))
    c := coverage{Bucket:string(name),SourcePackage:pkg,PackagePresent:b!=nil}
@@ -64,20 +116,21 @@ func query(tx *bolt.Tx, packages []string) ([]coverage, []match, error) {
   return nil
  })
  if err != nil { return nil,nil,err }
- if len(cov)==0 { return nil,nil,fmt.Errorf("no supported Debian release buckets; unknown DB layout or coverage") }
+ if len(cov)==0 { return nil,nil,fmt.Errorf("no supported release buckets; unknown DB layout or coverage") }
  return cov,records,nil
 }
 
 func run() error {
  path := flag.String("db","","path to frozen trivy.db snapshot (not live cache)")
- pkgs := flag.String("packages","","comma-separated Debian source package names")
+ pkgs := flag.String("packages","","comma-separated source package names")
+ family := flag.String("family","debian","advisory namespace: debian or ubuntu")
  flag.Parse()
  if *path=="" || *pkgs=="" || flag.NArg()!=0 { return fmt.Errorf("provide --db and --packages") }
  seen := map[string]bool{}
  packages := []string{}
  for _, p := range strings.Split(*pkgs,",") {
   p = strings.TrimSpace(p)
-  if !packageName.MatchString(p) { return fmt.Errorf("invalid Debian source package: %q",p) }
+  if !packageName.MatchString(p) { return fmt.Errorf("invalid source package: %q",p) }
   if !seen[p] { seen[p]=true; packages=append(packages,p) }
  }
  sort.Strings(packages)
@@ -97,7 +150,7 @@ func run() error {
  result:=report{Schema:meta.Version,SHA256:hex.EncodeToString(h.Sum(nil)),Verdict:"evidence_only"}
  err=db.View(func(tx *bolt.Tx) error {
   var e error
-  result.Coverage,result.Records,e=query(tx,packages)
+  result.Coverage,result.Records,e=queryFamily(tx,packages,*family)
   return e
  })
  if err!=nil { return err }
