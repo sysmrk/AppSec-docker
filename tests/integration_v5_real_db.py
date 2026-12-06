@@ -153,6 +153,7 @@ def main():
             index=rpm.package_index(target)
             by_key={(r["source_package"],r["advisory_id"]):r["raw_advisory"] for r in db["records"] if review.RPM_BUCKETS[family].fullmatch(r["bucket"])[1]==release}
             pairs=[]
+            checks=[]
             for v in target.get("Vulnerabilities") or []:
                 ident=review.identity(index,v["PkgName"],v["InstalledVersion"],family=family)
                 assert ident
@@ -163,11 +164,12 @@ def main():
                     # Trivy normalizes RPM epoch zero; compare using native EVR.
                     possible=[x for x in candidates if isinstance(x,str) and rpm.VERSION.fullmatch(x)]
                     assert possible,(family,v["VulnerabilityID"],adv)
-                    ge=rpm.comparison(iid,[(fixed,x) for x in possible]+[(x,fixed) for x in possible])
-                    assert any(ge(x,fixed) and ge(fixed,x) for x in possible),(fixed,possible)
+                    checks.append((fixed,possible))
                     pairs.append((ident[0],fixed))
             assert pairs
-            ge=rpm.comparison(iid,pairs+[("1:3.0.1-1.el9","3.0.99-1.el9")])
+            extra=[p for fixed,possible in checks for x in possible for p in ((fixed,x),(x,fixed))]
+            ge=rpm.comparison(iid,pairs+extra+[("1:3.0.1-1.el9","3.0.99-1.el9")])
+            assert all(any(ge(x,fixed) and ge(fixed,x) for x in possible) for fixed,possible in checks)
             assert all(not ge(a,b) for a,b in pairs) and ge("1:3.0.1-1.el9","3.0.99-1.el9")
             assert benchmark.snapshot_manifest(frozen)==hashes
             print("PASS real RPM direct DB contract:",family,release,native["package_identities"],"package identities;",len(pairs),"in-scope threshold matches")
