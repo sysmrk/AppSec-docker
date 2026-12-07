@@ -20,6 +20,28 @@ SCRIPTS=Path(__file__).resolve().parent
 sys.path.insert(0,str(SCRIPTS.parent/"runner"))
 ID=re.compile(r"sha256:[a-f0-9]{64}")
 TAG=re.compile(r"appsec-lab/source-candidate:[a-f0-9]{32}")
+CANDIDATE_RECEIPT="candidate-receipt.json"
+FINAL_SCAN_LABEL="candidate"
+
+
+def verify_contract_inventory(contract,index):
+    """Bind all source sibling identities to the verified initial inventory."""
+    required={(r["package"],r["architecture"]) for r in contract["required_binaries"]}
+    observed=set()
+    for name,entries in index.items():
+        for binary,source,version,architecture in entries:
+            if source!=contract["source"]:
+                continue
+            if version!=contract["source_version"] or binary!=version:
+                raise ValueError("Mixed or mismatched installed source versions")
+            key=(name,architecture)
+            if key in observed:
+                raise ValueError("Ambiguous installed binary identity")
+            observed.add(key)
+    if observed!=required:
+        raise ValueError("Target contract differs from full installed source inventory")
+    return len(observed)
+
 
 
 def step(script,args,output,status,timeout):
@@ -102,7 +124,7 @@ def remove_candidate(receipt):
 
 def workflow(a,output):
     from appsecctl import benchmark, direct_db_review as db_review, remediation_audit as audit
-    from appsecctl import scan_evidence, severity_scope
+    from appsecctl import scan_evidence, severity_scope, fix_discovery
     from unittest.mock import patch
     helper=runpy.run_path(str(SCRIPTS/"source-binary-inspect.py"))
     gate=runpy.run_path(str(SCRIPTS/"source-build-target.py"))
@@ -140,6 +162,10 @@ def workflow(a,output):
                 native_before=db_review.verify_inventory(before["raw_report"])
                 if not severity_scope.focused(before["raw_report"]):
                     raise ValueError("Initial scan is not HIGH/CRITICAL scoped")
+                release,target=db_review.target(before["raw_report"])
+                if release!=contract["release"] or before["raw_report"]["Metadata"]["OS"]["Family"]!=contract["distribution"]:
+                    raise ValueError("Target contract OS differs from verified scan")
+                manifest["required_installed_binary_count"]=verify_contract_inventory(contract,fix_discovery.package_index(target))
                 manifest["initial_counts"]=counts(before)
                 manifest["stages"][current]="completed"
                 current="build_export"
@@ -166,7 +192,7 @@ def workflow(a,output):
                 current="candidate_installation"
                 candidate=step("source-candidate.py",["--allow-lab-install","--quarantine",staged,
                      "--inspection",inspection,"--target-contract",contract_path],
-                     output/"candidate.json","candidate_prepared",2400)
+                     output/CANDIDATE_RECEIPT,"candidate_prepared",2400)
                 if (candidate.get("base_image_id")!=base or
                         candidate.get("candidate_sha256")!=deps.get("candidate_sha256") or
                         not ID.fullmatch(candidate.get("candidate_image_id",""))):
@@ -175,11 +201,11 @@ def workflow(a,output):
                 manifest["candidate_image_id"]=iid
                 manifest["stages"][current]="completed"
                 current="runtime"
-                step("source-runtime-review.py",["--allow-lab-runtime","--candidate-receipt",output/"candidate.json",
+                step("source-runtime-review.py",["--allow-lab-runtime","--candidate-receipt",output/CANDIDATE_RECEIPT,
                      "--probes",a.probes],output/"runtime.json","configured_probes_passed",4200)
                 manifest["stages"][current]="completed"
                 current="final_scan"
-                after=benchmark.scan_one(iid,iid,a.scanner,frozen,hashes,output,"candidate",a.scan_timeout)
+                after=benchmark.scan_one(iid,iid,a.scanner,frozen,hashes,output,FINAL_SCAN_LABEL,a.scan_timeout)
                 native_after=db_review.verify_inventory(after["raw_report"])
                 scan_evidence.validate_pair(before,after)
                 if not severity_scope.focused(after["raw_report"]):
@@ -216,6 +242,7 @@ def workflow(a,output):
             manifest["status"]="review_required"
             manifest["failed_stage"]=current
             manifest["reason"]=str(exc)[:512]
+            print("Source workflow failed at "+current+": "+str(exc)[:512],file=sys.stderr)
             manifest["stages"][current]="failed"
             if candidate is not None:
                 manifest["failed_candidate_tag_removed"]=remove_candidate(candidate)

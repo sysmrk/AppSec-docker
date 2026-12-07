@@ -28,3 +28,9 @@ patch provenance verdict. Historical vulnerable layers remain. Worker/UI
 execution and real CVE source acquisition/validation still require work.
 CI exercises the real scanner with a synthetic source package, not a
 real advisory remediation claim.
+
+The candidate installation receipt is candidate-receipt.json; candidate.json
+is the independently verified Trivy scan. Both must exist and identify the
+same immutable candidate. Before compilation the full native-verified
+initial inventory must match every required source sibling in the target
+contract. Failed stage summaries are printed in CI for diagnosis.

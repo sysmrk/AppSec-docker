@@ -208,7 +208,20 @@ if test -n "${APPSEC_CI_SCANNER:-}"; then
     --db-cache "$APPSEC_CI_DB_CACHE" --reader "$APPSEC_CI_DB_READER" \
     --dsc "$work/bundle/lab_1.0-1.dsc" --keyring "$work/keyring.gpg" --fingerprint "$fingerprint" \
     --patches "$work/patches" --baseline "$work/baseline" --target-contract "$work/contract.json" \
-    --probes "$work/probes.json" --output "$work/full-workflow" > "$work/workflow.json"
+    --probes "$work/probes.json" --output "$work/full-workflow" > "$work/workflow.json" || {
+      test ! -f "$work/workflow.json" || cat "$work/workflow.json"
+      exit 1
+    }
+  python3 - "$work/full-workflow" <<'PY'
+import json,sys,pathlib
+p=pathlib.Path(sys.argv[1])
+receipt=json.loads((p/"candidate-receipt.json").read_text())
+scan=json.loads((p/"candidate.json").read_text())
+assert receipt["schema"]=="appsec.source-candidate/v1"
+assert scan["ArtifactType"]=="container_image"
+assert scan["_appsec"]["image_id"]==receipt["candidate_image_id"]
+print("PASS distinct candidate installation receipt and verified rescan")
+PY
   python3 - "$work/workflow.json" <<'PY'
 import json,sys
 r=json.load(open(sys.argv[1]))
