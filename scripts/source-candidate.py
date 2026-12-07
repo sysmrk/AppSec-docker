@@ -97,6 +97,9 @@ def stage(source,inspection,contract,root,deps,helper):
     for row in rows:
         path=dest/row["file"]
         shutil.copyfile(source/row["file"],path)
+        # Private parent remains 0700. Direct read-only bind mounts need
+        # readable files for a container with all capabilities dropped.
+        path.chmod(0o444)
         if helper["digest"](path,row["bytes"])!=row["sha256"]:
             raise ValueError("Staged archive digest mismatch")
     # Keep control metadata outside the binary mount used by the build.
@@ -109,6 +112,8 @@ def stage(source,inspection,contract,root,deps,helper):
     shutil.copyfile(inspection,pinned)
     if deps["validate_receipts"](receipt,pinned,contract)!=rows:
         raise ValueError("Evidence changed while staging")
+    (receipt/"manifest.json").chmod(0o444)
+    receipt.chmod(0o755)
     return rows,receipt,pinned
 
 

@@ -159,12 +159,12 @@ def workflow(a,output):
                      "preflight_no_checked_regression",700)
                 manifest["stages"][current]="completed"
                 current="dependency_preflight"
-                deps=step("source-dependency-preflight.py",["--quarantine",quarantine,
+                deps=step("source-dependency-preflight.py",["--quarantine",staged,
                      "--inspection",inspection,"--target-contract",contract_path],
                      output/"dependencies.json","exact_upgrade_simulated",700)
                 manifest["stages"][current]="completed"
                 current="candidate_installation"
-                candidate=step("source-candidate.py",["--allow-lab-install","--quarantine",quarantine,
+                candidate=step("source-candidate.py",["--allow-lab-install","--quarantine",staged,
                      "--inspection",inspection,"--target-contract",contract_path],
                      output/"candidate.json","candidate_prepared",2400)
                 if (candidate.get("base_image_id")!=base or
