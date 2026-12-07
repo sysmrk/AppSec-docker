@@ -36,6 +36,9 @@ def derive(index, rows, image, release, architecture):
             blocked.append({"source":source,"reason":"Missing or mixed installed source versions"})
             continue
         version=next(iter(versions))
+        if any(binary!=version for _,_,_,binary in entries) or version.endswith("+appsec1"):
+            blocked.append({"source":source,"reason":"Mixed binary/source version, binNMU or previously local-built source unsupported"})
+            continue
         identities={(p,a) for p,a,_,_ in entries}
         if (not 1<=len(identities)<=128 or len(identities)!=len(entries)
                 or not vendor.NAME.fullmatch(source) or not vendor.VERSION.fullmatch(version)

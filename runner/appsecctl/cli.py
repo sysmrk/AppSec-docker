@@ -1113,6 +1113,9 @@ def main(argv: list[str] | None = None) -> int:
     audit_parser = subparsers.add_parser("remediation-audit", help="Read-only finding scope and rescan diagnostics")
     audit_parser.add_argument("--pipeline-id", required=True)
 
+    source_parser=subparsers.add_parser("source-worklist",help="Read-only residual HIGH/CRITICAL source worklist")
+    source_parser.add_argument("--pipeline-id",required=True)
+
     args = parser.parse_args(argv)
 
     if args.command == "init-db":
@@ -1184,6 +1187,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "summary":
         print_summary(args.pipeline_id)
         return 0
+    if args.command == "source-worklist":
+        from . import source_worklist
+        with db.connect() as conn:
+            payload=db.pipeline_summary(conn,args.pipeline_id)
+        if not payload or not payload.get("pipeline"):
+            raise RuntimeError("Pipeline not found")
+        result=source_worklist.from_pipeline(payload)
+        print(json.dumps(result,indent=2,ensure_ascii=True))
+        return 0 if result["status"]=="observed" else 1
     if args.command == "remediation-audit":
         with db.connect() as conn:
             payload = db.pipeline_summary(conn, args.pipeline_id)

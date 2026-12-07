@@ -38,3 +38,8 @@ class SourceBuildContractsTests(unittest.TestCase):
         i,r=self.fixture()
         with self.assertRaises(ValueError):
             c.derive(i,r,ID,"13","arm64")
+
+    def test_bin_nmu_and_local_version_blocked(self):
+        i,r=self.fixture()
+        i["example"]={("1.0-1+b1","example","1.0-1","amd64")}
+        self.assertEqual(c.derive(i,r,ID,"13","amd64")["status"],"partial")

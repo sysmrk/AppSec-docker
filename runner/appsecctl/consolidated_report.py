@@ -419,6 +419,17 @@ def direct_db_section(original, patched, verified_pair):
         html += '</tbody></table></div></details>'
     elif contracts:
         html += '<p>Source build contract unavailable: '+e(contracts.get("reason"))+'</p>'
+    worklist=record.get("source_worklist") or {}
+    if worklist.get("status")=="observed":
+        html += '<h3>Source remediation worklist — awaiting reviewed lab inputs</h3>'
+        html += '<p>OS occurrences remaining: '+e(worklist["raw_remaining_os_occurrences"])+' · Awaiting inputs: '+e(worklist["awaiting_inputs_occurrences"])+' · Blocked: '+e(worklist["blocked_occurrences"])+' · Unresolved: '+e(worklist["unresolved_occurrences"])+' · Non-OS occurrences outside source adapter: '+e(worklist["non_os_occurrences_outside_source_adapter"])+'</p>'
+        html += '<p class="muted">Not executed. No additional fixes or publication authorization. Export JSON with the source-worklist CLI for reviewed offline lab preparation.</p>'
+        html += '<div class="table-scroll"><table><thead><tr><th>Source / version</th><th>Occurrences</th><th>Advisories</th><th>Status</th><th>Reason</th></tr></thead><tbody>'
+        for item in worklist["entries"]:
+            html += '<tr>'+''.join('<td>'+e(v)+'</td>' for v in (item["source"]+' / '+item["source_version"],item["remaining_occurrences"],', '.join(item["advisories"]),item["status"],item["reason"]))+'</tr>'
+        html += '</tbody></table></div>'
+    elif worklist:
+        html += '<p>Source worklist unavailable: '+e(worklist.get("reason"))+'</p>'
     reference = record.get("archive_reference") or {}
     if reference.get("status") not in (None, "disabled"):
         html += '<h3>Independent Debian source archive reference</h3><p class="muted">Source versions are research leads only: not signed binary availability, ABI compatibility, a mirror freshness verdict or remediation evidence. Raw counts remain unchanged.</p>'
