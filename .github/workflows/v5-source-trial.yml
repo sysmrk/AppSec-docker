@@ -11,6 +11,7 @@ on:
       - 'scripts/source-binary-inspect.py'
       - 'scripts/source-dependency-preflight.py'
       - 'scripts/source-candidate.py'
+      - 'scripts/source-runtime-review.py'
       - 'tests/integration_v5_source_trial.sh'
       - '.github/workflows/v5-source-trial.yml'
   workflow_dispatch:

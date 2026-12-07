@@ -169,6 +169,36 @@ test "$(docker run --rm --pull=never --network none --entrypoint cat "$candidate
 test "$(docker run --rm --pull=never --network none --entrypoint cat "$target" /usr/share/lab/example.txt)" = old
 test "$(docker run --rm --pull=never --network none --entrypoint dpkg-query "$candidate" -W -f='${Version}' lab-consumer)" = 1.0-1
 echo 'PASS offline source candidate installation and unchanged original image'
+python3 - "$work/probes.json" <<'PY'
+import hashlib,json,sys
+def expected(s):
+    return {"exit_code":0,"stdout_sha256":hashlib.sha256(s.encode()).hexdigest()}
+json.dump({"schema":"appsec.runtime-probes/v1","probes":[
+ {"name":"lab-payload","argv":["/bin/cat","/usr/share/lab/example.txt"],"timeout_seconds":15,
+ "baseline":expected("old\n"),"candidate":expected("new\n")},
+ {"name":"lab-common-payload","argv":["/bin/cat","/usr/share/lab-common/example.txt"],"timeout_seconds":15,
+ "baseline":expected("old\n"),"candidate":expected("new\n")}
+]},open(sys.argv[1],"w"))
+PY
+python3 "$root/scripts/source-runtime-review.py" --allow-lab-runtime --candidate-receipt "$work/candidate.json" --probes "$work/probes.json" > "$work/runtime.json"
+python3 - "$work/runtime.json" "$work/probes.json" "$work/bad-probes.json" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+assert r["status"]=="configured_probes_passed" and not r["publication_authorized"],r
+assert not r["full_application_compatibility_proven"]
+p=json.load(open(sys.argv[2]))
+p["probes"][0]["candidate"]["stdout_sha256"]="0"*64
+json.dump(p,open(sys.argv[3],"w"))
+PY
+if python3 "$root/scripts/source-runtime-review.py" --allow-lab-runtime --candidate-receipt "$work/candidate.json" --probes "$work/bad-probes.json" > "$work/bad-runtime.json"; then
+  echo 'Incorrect expected output passed' >&2
+  exit 1
+fi
+python3 - "$work/bad-runtime.json" <<'PY'
+import json,sys
+assert json.load(open(sys.argv[1]))["status"]=="candidate_failed"
+print("PASS paired runtime probe and negative candidate output test")
+PY
 # A real reverse dependency with an exact old-version pin must block APT.
 sed -i 's/>= 1.0-1/= 1.0-1/' "$work/consumer/DEBIAN/control"
 dpkg-deb --build "$work/consumer" "$work/target-build/lab-consumer.deb"
