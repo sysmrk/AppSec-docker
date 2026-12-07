@@ -5,6 +5,7 @@ on:
     paths:
       - 'scripts/source-*.py'
       - 'scripts/verify-source-bundle.py'
+      - 'runner/appsecctl/source_installed_elf.py'
       - 'tests/acquire_v5_expat_fixture.sh'
       - 'tests/integration_v5_expat_source.sh'
       - '.github/workflows/v5-expat-source.yml'

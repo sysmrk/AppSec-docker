@@ -14,6 +14,7 @@ on:
       - 'scripts/source-runtime-review.py'
       - 'scripts/source-workflow.py'
       - 'runner/appsecctl/benchmark.py'
+      - 'runner/appsecctl/source_installed_elf.py'
       - 'runner/appsecctl/direct_db_review.py'
       - 'tests/integration_v5_source_trial.sh'
       - '.github/workflows/v5-source-trial.yml'

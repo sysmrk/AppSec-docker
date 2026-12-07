@@ -200,6 +200,14 @@ def workflow(a,output):
                 iid=candidate["candidate_image_id"]
                 manifest["candidate_image_id"]=iid
                 manifest["stages"][current]="completed"
+                current="installed_elf_verification"
+                from appsecctl import source_installed_elf
+                payload=source_installed_elf.review(helper["read_json"](inspection),candidate,contract)
+                benchmark.write_json(output/"installed-elf-review.json",payload)
+                manifest["installed_elf_review"]={"status":payload["status"],
+                    "baseline_files_verified":payload["baseline"]["files_verified"],
+                    "candidate_files_verified":payload["candidate"]["files_verified"]}
+                manifest["stages"][current]="completed"
                 current="runtime"
                 step("source-runtime-review.py",["--allow-lab-runtime","--candidate-receipt",output/CANDIDATE_RECEIPT,
                      "--probes",a.probes],output/"runtime.json","configured_probes_passed",4200)

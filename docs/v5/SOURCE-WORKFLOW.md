@@ -34,3 +34,13 @@ is the independently verified Trivy scan. Both must exist and identify the
 same immutable candidate. Before compilation the full native-verified
 initial inventory must match every required source sibling in the target
 contract. Failed stage summaries are printed in CI for diagnosis.
+
+The installed ELF review independently compares SHA256 and lengths of
+regular ELF files in the inspected baseline and candidate archives against
+the corresponding bytes in stopped containers created from the exact image
+IDs. It never starts or executes these containers and never extracts Docker
+copy tar content onto the host. Explicit per-file, count and total budgets
+fail closed. Non-ELF packages have no ELF evidence, not a PASS. This does
+not cover non-ELF files, symlinks, ownership, full filesystem integrity,
+semantic patch behavior or independent provenance. A changed or missing
+checked ELF file stops the lab workflow. See installed-elf-review.json.

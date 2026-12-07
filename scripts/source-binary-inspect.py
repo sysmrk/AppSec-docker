@@ -173,9 +173,16 @@ def inspect(quarantine,baseline,contract,work):
         # Extract payload only, never run dpkg installation or scripts.
         for archive,destination in ((oldpath,left),(newpath,right)):
             run(["dpkg-deb","--extract",str(archive),str(destination)],120)
-        result=compare(inventory(left),inventory(right))
+        old_elf,new_elf=inventory(left),inventory(right)
+        result=compare(old_elf,new_elf)
+        # Record actual ELF payload hashes from the independently parsed archives.
+        def payload(root,entries):
+            return [{"path":name,"sha256":digest(root/name),
+                     "bytes":(root/name).stat().st_size} for name in sorted(entries)]
         results.append({"package":key[0],"architecture":key[1],
-                        "baseline_sha256":old["sha256"],"candidate_sha256":row["sha256"],**result})
+                        "baseline_sha256":old["sha256"],"candidate_sha256":row["sha256"],
+                        "baseline_elf_payload":payload(left,old_elf),
+                        "candidate_elf_payload":payload(right,new_elf),**result})
     return {"schema":"appsec.source-binary-inspection/v1",
             "status":"review_required" if any(r["issues"] for r in results) else "preflight_no_checked_regression",
             "target_image_id":contract["target_image_id"],"packages":results,

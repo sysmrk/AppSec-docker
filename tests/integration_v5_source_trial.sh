@@ -220,6 +220,8 @@ scan=json.loads((p/"candidate.json").read_text())
 assert receipt["schema"]=="appsec.source-candidate/v1"
 assert scan["ArtifactType"]=="container_image"
 assert scan["_appsec"]["image_id"]==receipt["candidate_image_id"]
+elf=json.loads((p/"installed-elf-review.json").read_text())
+assert elf["status"]=="partial_or_no_elf_payload" and elf["verified_fix_count"] is None
 print("PASS distinct candidate installation receipt and verified rescan")
 PY
   python3 - "$work/workflow.json" <<'PY'

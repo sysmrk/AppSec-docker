@@ -79,6 +79,11 @@ assert summary["status"]=="lab_evidence_complete" and summary["verified_fix_coun
 assert receipt["inventory"]["upgraded_count"]==2 and receipt["inventory"]["removed_count"]==0
 assert receipt["inventory"]["added_count"]==0
 assert load("runtime.json")["status"]=="configured_probes_passed"
+elf=load("installed-elf-review.json")
+assert elf["status"]=="checked_elf_bytes_match",elf
+assert elf["baseline"]["files_verified"]>=2 and elf["candidate"]["files_verified"]>=2
+assert not elf["full_installed_payload_verified"] and elf["verified_fix_count"] is None
+print("Real installed ELF byte verification:",json.dumps(elf))
 patch=json.loads((f/"patches"/"patches.json").read_text())[0]
 assert build["build_report"]["patches"]==[{"patch":patch["file"],"sha256":patch["sha256"],"status":"applied_to_disposable_source"}]
 def hits(name):
