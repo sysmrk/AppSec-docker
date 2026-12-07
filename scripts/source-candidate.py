@@ -129,7 +129,9 @@ apt-get -s --no-download --no-install-recommends check
     for row in rows:
         script+="printf '%s  %s\\n' "+row["sha256"]+" /run/appsec-debs/"+row["file"]+" | sha256sum -c -\n"
     args=" ".join("/run/appsec-debs/"+r["file"] for r in rows)
-    script+="apt-get -y --no-download --no-remove --only-upgrade --no-install-recommends install "+args+"\n"
+    # APT 3.0.3 --no-download breaks local .deb acquisition (exit 100).
+    # Sources remain disabled and BuildKit RUN has no network.
+    script+="apt-get -y --no-remove --only-upgrade --no-install-recommends install "+args+"\n"
     script+="test -z \"$(dpkg --audit)\"\napt-get -s --no-download --no-install-recommends check\nrm -rf /tmp/appsec-empty-lists\n"
     override=user not in ("","root","0","0:0",None)
     return ("FROM "+base_tag+"\n"+("USER 0:0\n" if override else "")+
