@@ -54,12 +54,16 @@ expected={"exit_code":0,"stdout_sha256":hashlib.sha256(b"").hexdigest()}
 (root/"probes.json").write_text(json.dumps({"schema":"appsec.runtime-probes/v1","probes":[
     {"name":"xml-parse","argv":["/usr/bin/xmlwf","/appsec-ci-fixture.xml"],"timeout_seconds":15,"baseline":expected,"candidate":expected}]}))
 PY
+printf '%s\n' '{"schema":"appsec.source-advisory-map/v1","associations":[{"cve":"CVE-2024-45490","patch":"CVE-2024-45490.patch"}]}' > "$fixture/advisory-map.json"
 scanner=$(docker image inspect --format '{{.Id}}' aquasec/trivy:latest)
 python3 "$repo/scripts/source-workflow.py" --allow-lab-workflow \
   --builder-image "$builder" --inspector-image "$builder" --scanner "$scanner" \
   --db-cache "$APPSEC_CI_DB_CACHE" --reader "$APPSEC_CI_DB_READER" \
   --dsc "$fixture/old/expat_2.5.0-1.dsc" --keyring "$fixture/old/keyring.gpg" \
   --fingerprint "$(cat "$fixture/old/fingerprint")" --patches "$fixture/patches" \
+  --reference-dsc "$fixture/fixed/expat_2.5.0-1+deb12u1.dsc" --reference-keyring "$fixture/fixed/keyring.gpg" \
+  --reference-fingerprint "$(cat "$fixture/fixed/fingerprint")" --reference-version 2.5.0-1+deb12u1 \
+  --advisory-map "$fixture/advisory-map.json" \
   --baseline "$fixture/baseline" --target-contract "$fixture/contract.json" \
   --probes "$fixture/probes.json" --output "$work/workflow" > "$work/summary.json" || {
     cat "$work/summary.json"
@@ -93,6 +97,13 @@ before,after=hits("original.json"),hits("candidate.json")
 assert before,"Historical CVE not observed in initial HIGH/CRITICAL scanner scope"
 assert all(v=="2.5.0-1" for _,v,_ in before)
 assert all(v=="2.5.0-1+appsec1" for _,v,_ in after)
+evidence=load("source-advisory-evidence.json")
+assert evidence["status"]=="reference_evidence_observed"
+assert {r["package"] for r in evidence["rows"]}=={"expat","libexpat1"}
+assert all(r["reference_patch_bytes_matched"] and r["checked_installed_elf_bytes_match"] and not r["verified_fixed"] for r in evidence["rows"])
+assert evidence["mapped_remaining_occurrences"]==len(after)
+assert evidence["verified_fix_count"] is None and not evidence["publication_authorized"]
+print("Real reference patch evidence:",json.dumps(evidence))
 print("Real CVE observation:",json.dumps({"CVE":"CVE-2024-45490","before":before,"after":after,
     "before_counts":summary["initial_counts"],"after_counts":summary["final_counts"],
     "verified_fix_count":None,"note":"Official patch applied; no independent semantic fix verdict"}))

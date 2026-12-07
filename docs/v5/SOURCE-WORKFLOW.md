@@ -44,3 +44,16 @@ fail closed. Non-ELF packages have no ELF evidence, not a PASS. This does
 not cover non-ELF files, symlinks, ownership, full filesystem integrity,
 semantic patch behavior or independent provenance. A changed or missing
 checked ELF file stops the lab workflow. See installed-elf-review.json.
+
+Optional reference evidence: supply all five --reference-dsc,
+--reference-keyring, --reference-fingerprint, --reference-version and
+--advisory-map arguments together. A separate offline, unprivileged
+inspector verifies a newer signed source bundle and exact patch bytes
+in its quilt series. The advisory map is explicit operator metadata
+(schema appsec.source-advisory-map/v1, associations of cve and patch).
+After installation, runtime and rescan, source-advisory-evidence.json
+joins the reference patch hashes, exported archive hashes, installed
+ELF checks and scoped original/candidate findings for the target source.
+No automatic CVE-to-patch inference, suite provenance, semantic fix
+verdict, scanner suppression or publication. The Expat CI now requires
+this additional evidence; the synthetic workflow remains optional.

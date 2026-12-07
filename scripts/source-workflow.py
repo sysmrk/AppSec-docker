@@ -168,9 +168,19 @@ def workflow(a,output):
                 manifest["required_installed_binary_count"]=verify_contract_inventory(contract,fix_discovery.package_index(target))
                 manifest["initial_counts"]=counts(before)
                 manifest["stages"][current]="completed"
+                reference=None
+                if a.reference_dsc:
+                    current="signed_reference_patch_verification"
+                    reference=step("source-reference-patches.py",["--image",a.inspector_image,
+                         "--source",contract["source"],"--version",contract["source_version"],
+                         "--reference-dsc",a.reference_dsc,"--reference-keyring",a.reference_keyring,
+                         "--reference-fingerprint",a.reference_fingerprint,"--reference-version",a.reference_version,
+                         "--patches",a.patches,"--advisory-map",a.advisory_map],
+                         output/"reference-patches.json","signed_reference_patch_bytes_match",360)
+                    manifest["stages"][current]="completed"
                 current="build_export"
                 quarantine=output/"quarantine"
-                step("source-patch-trial.py",["--build","--export-dir",quarantine,
+                exported=step("source-patch-trial.py",["--build","--export-dir",quarantine,
                      "--target-contract",contract_path,"--image",a.builder_image,
                      "--dsc",a.dsc,"--keyring",a.keyring,"--fingerprint",a.fingerprint,
                      "--source",contract["source"],"--version",contract["source_version"],
@@ -240,6 +250,15 @@ def workflow(a,output):
                     manifest["stages"][current]="completed"
                 else:
                     manifest["stages"][current]="not_applicable_no_scoped_os_findings"
+                if reference is not None:
+                    current="source_advisory_evidence"
+                    from appsecctl import source_advisory_evidence
+                    evidence=source_advisory_evidence.review(reference,exported,candidate,
+                        helper["read_json"](inspection),payload,before["raw_report"],after["raw_report"],contract)
+                    benchmark.write_json(output/"source-advisory-evidence.json",evidence)
+                    manifest["source_advisory_evidence"]={"status":evidence["status"],
+                        "mapped_remaining_occurrences":evidence["mapped_remaining_occurrences"]}
+                    manifest["stages"][current]="completed"
                 if benchmark.snapshot_manifest(frozen)!=hashes:
                     raise RuntimeError("Frozen database bytes changed")
             manifest["status"]="lab_evidence_complete"
@@ -267,9 +286,16 @@ def main():
         p.add_argument("--"+key,required=True,type=Path)
     for key in ("fingerprint","builder-image","inspector-image","scanner"):
         p.add_argument("--"+key,required=True)
+    for key in ("reference-dsc","reference-keyring","advisory-map"):
+        p.add_argument("--"+key,type=Path)
+    for key in ("reference-fingerprint","reference-version"):
+        p.add_argument("--"+key)
     p.add_argument("--scan-timeout",type=int,default=900)
     p.add_argument("--allow-lab-workflow",action="store_true",required=True)
     a=p.parse_args()
+    reference_args=(a.reference_dsc,a.reference_keyring,a.advisory_map,a.reference_fingerprint,a.reference_version)
+    if any(reference_args) and not all(reference_args):
+        p.error("All five reference evidence arguments are required together")
     if not 1<=a.scan_timeout<=1800:
         p.error("Scan timeout must be 1–1800 seconds")
     os.umask(0o077)

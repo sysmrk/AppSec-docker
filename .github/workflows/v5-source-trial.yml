@@ -13,6 +13,8 @@ on:
       - 'scripts/source-candidate.py'
       - 'scripts/source-runtime-review.py'
       - 'scripts/source-workflow.py'
+      - 'scripts/source-reference-patches.py'
+      - 'runner/appsecctl/source_advisory_evidence.py'
       - 'runner/appsecctl/benchmark.py'
       - 'runner/appsecctl/source_installed_elf.py'
       - 'runner/appsecctl/direct_db_review.py'
