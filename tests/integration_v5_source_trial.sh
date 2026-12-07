@@ -199,6 +199,29 @@ import json,sys
 assert json.load(open(sys.argv[1]))["status"]=="candidate_failed"
 print("PASS paired runtime probe and negative candidate output test")
 PY
+# Run the complete lab workflow against the real frozen Trivy DB when CI
+# supplies the preloaded scanner, cache and reader. Synthetic CVE-free source,
+# not a claim about a real patched advisory.
+if test -n "${APPSEC_CI_SCANNER:-}"; then
+  python3 "$root/scripts/source-workflow.py" --allow-lab-workflow \
+    --builder-image "$image" --inspector-image "$image" --scanner "$APPSEC_CI_SCANNER" \
+    --db-cache "$APPSEC_CI_DB_CACHE" --reader "$APPSEC_CI_DB_READER" \
+    --dsc "$work/bundle/lab_1.0-1.dsc" --keyring "$work/keyring.gpg" --fingerprint "$fingerprint" \
+    --patches "$work/patches" --baseline "$work/baseline" --target-contract "$work/contract.json" \
+    --probes "$work/probes.json" --output "$work/full-workflow" > "$work/workflow.json"
+  python3 - "$work/workflow.json" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+assert r["status"]=="lab_evidence_complete",r
+assert r["stages"]["initial_scan"]==r["stages"]["final_scan"]=="completed"
+assert r["stages"]["runtime"]=="completed"
+assert r["stages"]["direct_db_review"] in ("completed","not_applicable_no_scoped_os_findings")
+assert r["verified_fix_count"] is None and not r["publication_authorized"]
+assert r["initial_counts"]["total"]==r["initial_counts"]["HIGH"]+r["initial_counts"]["CRITICAL"]
+assert r["final_counts"]["total"]==r["final_counts"]["HIGH"]+r["final_counts"]["CRITICAL"]
+print("PASS complete offline source remediation lab with real paired Trivy scans")
+PY
+fi
 # A real reverse dependency with an exact old-version pin must block APT.
 sed -i 's/>= 1.0-1/= 1.0-1/' "$work/consumer/DEBIAN/control"
 dpkg-deb --build "$work/consumer" "$work/target-build/lab-consumer.deb"
