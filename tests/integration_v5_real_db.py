@@ -177,6 +177,12 @@ def main():
                         pairs.append((ident[0],fixed))
                     else:
                         assert any(a.get("FixedVersion","")=="" for a in entries)
+                from collections import Counter
+                mapping_counts=Counter((m["kind"],m["present"],bool(m["indices"])) for m in evidence["redhat_mappings"])
+                context_counts=Counter((d["status"],d["mapping_complete"]) for d in db["redhat_context_review"])
+                print("Red Hat mapping diagnostics:",dict(mapping_counts),"contexts:",dict(context_counts),
+                      "findings:",len(target.get("Vulnerabilities") or []),"unmapped occurrences:",skipped,
+                      "mapped thresholds:",len(pairs),flush=True)
                 assert pairs, "No mapped Red Hat threshold could be validated"
                 extra=[p for fixed,possible in checks for x in possible for p in ((fixed,x),(x,fixed))]
                 ge=rpm.comparison(iid,pairs+extra)

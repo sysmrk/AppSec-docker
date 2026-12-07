@@ -370,7 +370,7 @@ def review(original, final, executable, db_path, expected_hash):
         lookup=redhat_db_context.normalize(raw,a,b,packages)
         result=assess(original,final,lookup,expected_hash)
         result["redhat_context_review"]=lookup["redhat_context_review"]
-        result["limitations"].append("Red Hat CPE mappings use verified scanner BuildInfo or explicit scanner defaults, not independent vendor provenance. Changed or unmapped contexts are unresolved.")
+        result["limitations"].append("Red Hat CPE unions use scanner BuildInfo or explicit scanner defaults. Individual unmapped keys remain visible; empty unions, changed unions or changed unmapped keys are unresolved. This is not independent vendor provenance.")
         return raw,result
     if family == "debian":
         lookup = read_db(executable, db_path, lookup_packages(original, final), expected_hash)

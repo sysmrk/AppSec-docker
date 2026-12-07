@@ -1,7 +1,8 @@
 """Red Hat OVAL evidence normalization; no independent vendor fix verdict.
 
 BuildInfo is bound to a verified scanner report, not a signed vendor claim.
-Only unchanged, fully mapped CPE contexts may support threshold comparison.
+Only unchanged resolved CPE unions with identical unmapped keys may support
+threshold comparison. Missing individual mappings are exposed separately.
 """
 from collections import defaultdict
 import re
@@ -58,8 +59,9 @@ def requested(a,b,packages):
 def normalize(raw,a,b,packages):
     """Normalize RHSA/CVE records only after exact same-context CPE selection.
 
-    Keep missing context and coverage explicit. A changed CPE set, unmapped
-    content set/NVR, or unrecognized record never proves remediation.
+    Mirror Trivy's union of repository/NVR mappings, retaining missing keys.
+    Empty unions, changed CPE sets or changed unmapped keys remain unresolved.
+    The union is scanner applicability evidence, not independent provenance.
     """
     repos,nvrs=requested(a,b,packages)
     expected={("repository",x) for x in repos}|{("nvr",x) for x in nvrs}
@@ -69,26 +71,40 @@ def normalize(raw,a,b,packages):
         ids=item.get("indices")
         if k not in expected or k in mappings or not isinstance(ids,list) or any(type(x) is not int or x<0 for x in ids):
             raise ValueError("Invalid Red Hat mapping evidence")
-        mappings[k]=set(ids) if item.get("present") is True and ids else None
+        present=item.get("present")
+        if type(present) is not bool or (not present and ids):
+            raise ValueError("Inconsistent Red Hat mapping evidence")
+        mappings[k]=set(ids) if present and ids else None
     if set(mappings)!=expected:
         raise ValueError("Incomplete Red Hat mapping response")
 
     def resolve(info):
         if not info:
-            return None
+            return set(),set()
         keys=[("repository",x) for x in info["repositories"]]+[("nvr",x) for x in info["nvrs"]]
-        if not keys or any(mappings.get(k) is None for k in keys):
-            return None
-        return set().union(*(mappings[k] for k in keys))
+        indices=set()
+        missing=set()
+        for k in keys:
+            if mappings.get(k) is None:
+                missing.add(k)
+            else:
+                indices.update(mappings[k])
+        return indices,missing
 
     selected={}
     details=[]
     for key in packages:
-        before,after=resolve(a.get(key)),resolve(b.get(key))
-        chosen=before if before and before==after else None
+        before,missing_before=resolve(a.get(key))
+        after,missing_after=resolve(b.get(key))
+        chosen=before if (before and before==after and missing_before==missing_after
+                          and a.get(key) and b.get(key)
+                          and a[key]["origin"]==b[key]["origin"]) else None
         selected[key]=chosen
         details.append({"package_key":key,"before_context":a.get(key),"after_context":b.get(key),
-                        "before_cpe_indices":sorted(before or []),"after_cpe_indices":sorted(after or []),
+                        "before_cpe_indices":sorted(before),"after_cpe_indices":sorted(after),
+                        "before_unmapped_keys":[{"kind":k,"key":v} for k,v in sorted(missing_before)],
+                        "after_unmapped_keys":[{"kind":k,"key":v} for k,v in sorted(missing_after)],
+                        "mapping_complete":not missing_before and not missing_after and bool(before and after),
                         "status":"same_cpe_context" if chosen else "unresolved_context"})
     grouped=defaultdict(list)
     counts=defaultdict(int)

@@ -36,13 +36,35 @@ class RedHatContextTests(unittest.TestCase):
         self.assertEqual(result["db_fixed_original_occurrences"],1)
         self.assertIsNone(result["verified_fix_count"])
 
-    def test_missing_mapping_is_unresolved(self):
+    def test_all_mappings_missing_is_unresolved(self):
         a,raw,packages=fixture()
-        raw["redhat_mappings"][0].update(present=False,indices=[])
+        for row in raw["redhat_mappings"]:
+            row.update(present=False,indices=[])
         normalized=rh.normalize(raw,a,a,packages)
         self.assertFalse(normalized["coverage"][0]["package_present"])
         self.assertEqual(normalized["records"],[])
         self.assertEqual(normalized["redhat_context_review"][0]["status"],"unresolved_context")
+
+    def test_partial_union_matches_scanner_but_missing_keys_remain_visible(self):
+        a,raw,packages=fixture()
+        raw["redhat_mappings"][1].update(present=False,indices=[])
+        normalized=rh.normalize(raw,a,a,packages)
+        detail=normalized["redhat_context_review"][0]
+        self.assertEqual(detail["status"],"same_cpe_context")
+        self.assertFalse(detail["mapping_complete"])
+        self.assertEqual(detail["before_unmapped_keys"],[{"kind":"repository","key":rh.DEFAULT[1]}])
+        self.assertEqual(detail["before_cpe_indices"],[1])
+        self.assertTrue(normalized["coverage"][0]["package_present"])
+        self.assertEqual(len(normalized["records"][0]["raw_advisory"]["Entries"]),1)
+
+    def test_changed_unmapped_keys_block_even_if_union_same(self):
+        a,raw,packages=fixture()
+        raw["redhat_mappings"][1].update(present=False,indices=[])
+        b=copy.deepcopy(a)
+        b["openssl-libs"]["repositories"]=(rh.DEFAULT[0],)
+        normalized=rh.normalize(raw,a,b,packages)
+        self.assertEqual(normalized["redhat_context_review"][0]["status"],"unresolved_context")
+        self.assertEqual(normalized["records"],[])
 
     def test_changed_context_cannot_support_fix(self):
         a,raw,packages=fixture()
