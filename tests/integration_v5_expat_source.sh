@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=$(pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+chmod 755 "$work"
+mkdir "$work/fixture"
+docker build --platform linux/amd64 -t appsec-ci-expat-builder - <<'DOCKER'
+FROM debian:12-slim
+RUN set -eux; sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources; \
+    apt-get update; apt-get install -y --no-install-recommends ca-certificates python3 dpkg-dev gpgv gnupg debian-keyring git xz-utils build-essential debhelper fakeroot binutils; \
+    apt-get build-dep -y expat; rm -rf /var/lib/apt/lists/*
+DOCKER
+builder=$(docker image inspect --format '{{.Id}}' appsec-ci-expat-builder)
+docker run --rm --pull=never --name appsec-ci-expat-acquire \
+    --mount "type=bind,src=$work/fixture,dst=/fixture" \
+    --mount "type=bind,src=$repo,dst=/repo,readonly" \
+    --entrypoint /bin/bash "$builder" /repo/tests/acquire_v5_expat_fixture.sh
+sudo chown -R "$(id -u):$(id -g)" "$work/fixture"
+fixture="$work/fixture"
+mkdir "$work/target"
+cp "$fixture/baseline/"*.deb "$work/target/"
+printf '<root><child>appsec</child></root>\n' > "$work/target/fixture.xml"
+cat > "$work/target/Dockerfile" <<'DOCKER'
+FROM debian:12-slim
+RUN --mount=type=bind,source=.,target=/fixture,readonly dpkg -i /fixture/*.deb
+COPY fixture.xml /appsec-ci-fixture.xml
+DOCKER
+docker build --platform linux/amd64 --network none -t appsec-ci-expat-target "$work/target"
+target=$(docker image inspect --format '{{.Id}}' appsec-ci-expat-target)
+python3 - "$fixture" "$target" <<'PY'
+import hashlib,json,pathlib,subprocess,sys
+root=pathlib.Path(sys.argv[1])
+contract={"schema":"appsec.source-build-target/v1","target_image_id":sys.argv[2],"distribution":"debian",
+          "release":"12","architecture":"amd64","source":"expat","source_version":"2.5.0-1",
+          "required_binaries":[{"package":"expat","architecture":"amd64"},{"package":"libexpat1","architecture":"amd64"}]}
+(root/"contract.json").write_text(json.dumps(contract))
+rows=[]
+for p in sorted((root/"baseline").glob("*.deb")):
+    name=subprocess.check_output(["dpkg-deb","-f",str(p),"Package"],text=True).strip()
+    version=subprocess.check_output(["dpkg-deb","-f",str(p),"Version"],text=True).strip()
+    arch=subprocess.check_output(["dpkg-deb","-f",str(p),"Architecture"],text=True).strip()
+    assert version=="2.5.0-1" and arch=="amd64"
+    rows.append({"package":name,"architecture":arch,"version":version,"file":p.name,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()})
+assert {p["package"] for p in rows}=={"expat","libexpat1"}
+(root/"baseline"/"baseline.json").write_text(json.dumps({"target_contract":contract,"binaries":rows}))
+expected={"exit_code":0,"stdout_sha256":hashlib.sha256(b"").hexdigest()}
+(root/"probes.json").write_text(json.dumps({"schema":"appsec.runtime-probes/v1","probes":[
+    {"name":"xml-parse","argv":["/usr/bin/xmlwf","/appsec-ci-fixture.xml"],"timeout_seconds":15,"baseline":expected,"candidate":expected}]}))
+PY
+scanner=$(docker image inspect --format '{{.Id}}' aquasec/trivy:latest)
+python3 "$repo/scripts/source-workflow.py" --allow-lab-workflow \
+  --builder-image "$builder" --inspector-image "$builder" --scanner "$scanner" \
+  --db-cache "$APPSEC_CI_DB_CACHE" --reader "$APPSEC_CI_DB_READER" \
+  --dsc "$fixture/old/expat_2.5.0-1.dsc" --keyring "$fixture/old/keyring.gpg" \
+  --fingerprint "$(cat "$fixture/old/fingerprint")" --patches "$fixture/patches" \
+  --baseline "$fixture/baseline" --target-contract "$fixture/contract.json" \
+  --probes "$fixture/probes.json" --output "$work/workflow" > "$work/summary.json" || {
+    cat "$work/summary.json"
+    for file in "$work/workflow/"*.json; do
+      case "$file" in */original.json|*/candidate.json|*/scan-comparison.json|*/direct-db-review.json) ;; *) cat "$file";; esac
+    done
+    exit 1
+  }
+python3 - "$work/workflow" "$fixture" <<'PY'
+import json,sys,pathlib
+p=pathlib.Path(sys.argv[1]); f=pathlib.Path(sys.argv[2])
+def load(name): return json.loads((p/name).read_text())
+summary=load("workflow-summary.json")
+receipt=load("candidate-receipt.json")
+build=load("build-export.json")
+assert summary["status"]=="lab_evidence_complete" and summary["verified_fix_count"] is None
+assert receipt["inventory"]["upgraded_count"]==2 and receipt["inventory"]["removed_count"]==0
+assert receipt["inventory"]["added_count"]==0
+assert load("runtime.json")["status"]=="configured_probes_passed"
+patch=json.loads((f/"patches"/"patches.json").read_text())[0]
+assert build["build_report"]["patches"]==[{"patch":patch["file"],"sha256":patch["sha256"],"status":"applied_to_disposable_source"}]
+def hits(name):
+    return [(v["PkgName"],v["InstalledVersion"],v["Severity"]) for t in load(name)["Results"]
+            for v in t.get("Vulnerabilities") or [] if v["VulnerabilityID"]=="CVE-2024-45490" and v["PkgName"] in ("libexpat1","expat")]
+before,after=hits("original.json"),hits("candidate.json")
+assert before,"Historical CVE not observed in initial HIGH/CRITICAL scanner scope"
+assert all(v=="2.5.0-1" for _,v,_ in before)
+assert all(v=="2.5.0-1+appsec1" for _,v,_ in after)
+print("Real CVE observation:",json.dumps({"CVE":"CVE-2024-45490","before":before,"after":after,
+    "before_counts":summary["initial_counts"],"after_counts":summary["final_counts"],
+    "verified_fix_count":None,"note":"Official patch applied; no independent semantic fix verdict"}))
+PY
