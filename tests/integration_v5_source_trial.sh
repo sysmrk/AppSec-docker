@@ -152,6 +152,23 @@ assert len(r["upgrades"])==2 and r["removed_packages"]==0 and r["added_packages"
 assert not r["actual_installation_performed"] and not r["installation_authorized"]
 print("PASS exact offline source binary upgrade simulation")
 PY
+python3 "$root/scripts/source-candidate.py" --allow-lab-install --quarantine "$work/inspect-input" --inspection "$work/inspection.json" --target-contract "$work/contract.json" > "$work/candidate.json"
+candidate=$(python3 - "$work/candidate.json" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+assert r["status"]=="candidate_prepared",r
+assert r["inventory"]["upgraded_count"]==2
+assert r["inventory"]["added_count"]==r["inventory"]["removed_count"]==0
+assert r["runtime_config_preserved"] and not r["publication_authorized"]
+assert r["verified_fix_count"] is None
+print(r["candidate_image_id"])
+PY
+)
+test "$(docker run --rm --pull=never --network none --entrypoint cat "$candidate" /usr/share/lab/example.txt)" = new
+test "$(docker run --rm --pull=never --network none --entrypoint cat "$candidate" /usr/share/lab-common/example.txt)" = new
+test "$(docker run --rm --pull=never --network none --entrypoint cat "$target" /usr/share/lab/example.txt)" = old
+test "$(docker run --rm --pull=never --network none --entrypoint dpkg-query "$candidate" -W -f='${Version}' lab-consumer)" = 1.0-1
+echo 'PASS offline source candidate installation and unchanged original image'
 # A real reverse dependency with an exact old-version pin must block APT.
 sed -i 's/>= 1.0-1/= 1.0-1/' "$work/consumer/DEBIAN/control"
 dpkg-deb --build "$work/consumer" "$work/target-build/lab-consumer.deb"
@@ -184,6 +201,10 @@ assert r["status"]=="review_required" and not r["installation_authorized"]
 assert r["reason"]=="Target command failed: /usr/bin/apt-get",r
 print("PASS reverse dependency pin blocks upgrade")
 PY
+if python3 "$root/scripts/source-candidate.py" --allow-lab-install --quarantine "$work/inspect-input" --inspection "$work/blocked-inspection.json" --target-contract "$work/blocked-contract.json" > "$work/blocked-candidate.json"; then
+  echo 'Pinned reverse dependency unexpectedly installed' >&2
+  exit 1
+fi
 printf '\n#tampered\n' >> "$work/patches/fix.patch"
 if python3 "$root/scripts/source-patch-trial.py" --image "$image" --dsc "$work/bundle/lab_1.0-1.dsc" --keyring "$work/keyring.gpg" --fingerprint "$fingerprint" --source lab --version 1.0-1 --patches "$work/patches"; then
   echo 'Tampered patch unexpectedly passed' >&2
