@@ -2,7 +2,13 @@
 set -euo pipefail
 repo=$(pwd)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+cleanup() {
+  if test -d "$work/fixture"; then
+    sudo chown -R "$(id -u):$(id -g)" "$work/fixture"
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 chmod 755 "$work"
 mkdir "$work/fixture"
 docker build --platform linux/amd64 -t appsec-ci-expat-builder - <<'DOCKER'

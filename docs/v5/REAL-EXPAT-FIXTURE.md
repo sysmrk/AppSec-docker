@@ -23,3 +23,11 @@ Public archive acquisition is CI-only; the Iran production mirror policy
 is unchanged. Snapshot availability, signer verification and actual build
 compatibility are not confirmed until CI runs. No application-specific
 production routing has been introduced.
+
+The initial CI fixture incorrectly selected a security snapshot from
+September 16, 2024, before DSA-5770-1 was published on September 17.
+The proposed-updates acceptance notice is dated September 18. The
+fixture now requests the September 20 security snapshot and prints
+authenticated index source versions. Root-owned fixture directories are
+cleaned on failure as well as success. This corrects fixture preparation;
+actual build results are still pending.

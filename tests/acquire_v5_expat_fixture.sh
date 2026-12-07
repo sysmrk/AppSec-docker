@@ -7,7 +7,7 @@ mkdir -p "$root/old" "$root/fixed" "$root/baseline" "$root/patches" /tmp/snapsho
 cat > /tmp/expat-snapshot.list <<'EOF'
 deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://snapshot.debian.org/archive/debian/20240801T000000Z/ bookworm main
 deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://snapshot.debian.org/archive/debian/20240801T000000Z/ bookworm main
-deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://snapshot.debian.org/archive/debian-security/20240916T000000Z/ bookworm-security main
+deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://snapshot.debian.org/archive/debian-security/20240920T000000Z/ bookworm-security main
 EOF
 # Permit expired timestamps only for this historical signed test index.
 apt_snapshot() {
@@ -16,6 +16,9 @@ apt_snapshot() {
     -o Acquire::Retries=3 -o Acquire::https::Timeout=60 "$@"
 }
 apt_snapshot update
+# Print authenticated index versions before selecting the exact historical source.
+apt_snapshot indextargets --format '$(SITE) $(RELEASE) $(IDENTIFIER)'
+apt-cache -o Dir::State::lists=/tmp/snapshot-lists -o Dir::Etc::sourcelist=/tmp/expat-snapshot.list -o Dir::Etc::sourceparts=/dev/null showsrc expat | grep -E '^(Package|Version|Directory):'
 (cd "$root/old"; apt_snapshot source --download-only --only-source expat=2.5.0-1)
 (cd "$root/fixed"; apt_snapshot source --download-only --only-source expat=2.5.0-1+deb12u1)
 (cd "$root/baseline"; apt_snapshot download expat=2.5.0-1 libexpat1=2.5.0-1)
