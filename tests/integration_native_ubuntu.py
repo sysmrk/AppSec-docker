@@ -12,9 +12,9 @@ def main():
     candidate=None
     try:
         with patch.object(ubuntu.audit,"verified",return_value=True):
-            plan=ubuntu.plan(image,report)
-        assert plan["updates"],"Old Noble fixture must have upgrades"
-        candidate=ubuntu.build(plan)
+            plan,candidate,history=ubuntu.plan_and_build(image,report)
+        assert plan["updates"] and candidate,"Old Noble fixture must have upgrades"
+        print("Ubuntu automatic plan attempts:",history)
         after=apt.inventory(candidate["candidate_image_id"])
         assert apt.inventory(image)==before
         assert all(after[n]["version"]==v["after"] for n,v in plan["updates"].items())
@@ -30,10 +30,10 @@ def main():
                 "Results":[{"Class":"os-pkgs","Type":"ubuntu","Vulnerabilities":[
                     {"PkgName":target,"InstalledVersion":before[target]["version"],"Severity":"HIGH","VulnerabilityID":"CVE-2099-1111"}]}]}
         with patch.object(ubuntu.audit,"verified",return_value=True),patch.dict("os.environ",{"APPSEC_V5_NATIVE_TEST":"true","APPSEC_V4_FLEET_TEST":"true"}):
-            plan=ubuntu.plan(image,scoped)
-            assert plan["target_packages"]==[target] and target in plan["updates"]
+            plan,candidate,history=ubuntu.plan_and_build(image,scoped)
+            assert plan["target_packages"]==[target] and target in plan["updates"] and candidate
             assert plan["selection_scope"]=="critical_high_and_required_dependencies"
-            candidate=ubuntu.build(plan)
+            print("Ubuntu targeted automatic plan attempts:",history)
         final=apt.inventory(candidate["candidate_image_id"])
         assert apt.inventory(image)==before
         assert set(final)==set(before)

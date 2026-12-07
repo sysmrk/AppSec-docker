@@ -1,4 +1,5 @@
 import unittest
+import subprocess
 from unittest.mock import patch
 from appsecctl import native_ubuntu as u
 
@@ -80,3 +81,28 @@ class UbuntuTrialTests(unittest.TestCase):
         self.assertEqual(plan["target_packages"],["libc6"])
         self.assertEqual(set(plan["updates"]),{"libc6","libc-bin"})
         self.assertNotIn("bash",plan["updates"])
+
+    def test_replan_only_catalog_drift(self):
+        cmd=["docker","start","-a","appsec-apt-download-test"]
+        drift=subprocess.CalledProcessError(24,cmd,stderr="Ubuntu conservative upgrade plan changed before download")
+        old={"plan_sha256":"old","mirror":"approved","updates":{"libzstd1":{"after":"1.1"}}}
+        fresh={"plan_sha256":"fresh","mirror":"approved","updates":{"libzstd1":{"after":"1.2"}}}
+        candidate={"candidate_image_id":"candidate"}
+        with patch.object(u,"plan",side_effect=[old,fresh]) as p,patch.object(u,"build",side_effect=[drift,candidate]) as b,patch.object(u.job_watch,"checkpoint"),patch.object(u.job_watch,"emit"):
+            data,built,history=u.plan_and_build("image",{})
+        self.assertIs(data,fresh)
+        self.assertIs(built,candidate)
+        self.assertEqual([x["status"] for x in history],["catalog_plan_drift","candidate_prepared"])
+        self.assertEqual(p.call_count,2)
+        self.assertEqual(b.call_args_list[1].args,(fresh,))
+
+    def test_no_retry_for_other_failure_or_second_drift(self):
+        cmd=["docker","start","-a","appsec-apt-download-test"]
+        drift=subprocess.CalledProcessError(24,cmd,stderr="Ubuntu conservative upgrade plan changed before download")
+        other=subprocess.CalledProcessError(24,cmd,stderr="different failure")
+        plan={"plan_sha256":"one","mirror":"approved","updates":{"x":{}}}
+        for errors,expected in (([other],1),([drift,drift],2)):
+            with patch.object(u,"plan",return_value=plan) as p,patch.object(u,"build",side_effect=errors),patch.object(u.job_watch,"checkpoint"),patch.object(u.job_watch,"emit"):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    u.plan_and_build("image",{})
+                self.assertEqual(p.call_count,expected)

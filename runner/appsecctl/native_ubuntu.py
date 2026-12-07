@@ -174,6 +174,46 @@ def build(data):
     return native_apt._build_exact(data,generic=True,
         downloader=lambda image,updates,dest:native_apt.download(image,data["mirror"],updates,dest,script=script,endpoints=endpoints,ca_bundle=CA_BUNDLE))
 
+def plan_drift(exc):
+    """Only the exact Ubuntu downloader re-simulation rejection is retryable."""
+    cmd=exc.cmd
+    return (exc.returncode==24 and isinstance(cmd,(list,tuple)) and len(cmd)==4
+            and list(cmd[:3])==["docker","start","-a"]
+            and isinstance(cmd[3],str) and cmd[3].startswith("appsec-apt-download-")
+            and "Ubuntu conservative upgrade plan changed before download" in (exc.stderr or ""))
+
+
+def plan_and_build(image,report):
+    """Automatic trials only. A changed signed catalog requires a fresh plan.
+
+    Never retry an externally approved exact build, relax pins or broaden
+    the focused roots. One retry, using the current authorized mirror list.
+    """
+    history=[]
+    for attempt_no in range(2):
+        job_watch.checkpoint()
+        job_watch.emit("ubuntu_plan")
+        data=plan(image,report)
+        entry={"plan_sha256":data["plan_sha256"],"mirror":data["mirror"],
+               "update_count":len(data["updates"])}
+        if not data["updates"]:
+            history.append({**entry,"status":"no_updates"})
+            return data,None,history
+        job_watch.checkpoint()
+        job_watch.emit("ubuntu_build")
+        try:
+            candidate=build(data)
+        except subprocess.CalledProcessError as exc:
+            if attempt_no!=0 or not plan_drift(exc):
+                raise
+            history.append({**entry,"status":"catalog_plan_drift"})
+            job_watch.emit("ubuntu_plan")
+            continue
+        history.append({**entry,"status":"candidate_prepared"})
+        return data,candidate,history
+    raise RuntimeError("Ubuntu replan exhausted")
+
+
 def attempt(image,report):
     focused=severity_scope.focused(report)
     trivy_only=focused and backport_trial.v5_trivy_only()
@@ -182,12 +222,10 @@ def attempt(image,report):
     candidate=None
     accepted=False
     try:
-        job_watch.emit("ubuntu_plan")
-        data=plan(image,report)
-        if not data["updates"]:
-            return None,{**data,"status":"no_updates"}
-        job_watch.emit("ubuntu_build")
-        candidate=build(data)
+        data,candidate,history=plan_and_build(image,report)
+        if not candidate:
+            return None,{**data,"status":"no_updates","automatic_plan_attempts":history}
+        data["automatic_plan_attempts"]=history
         from .optimization import offline_compare
         reports,hashes,scanner=offline_compare([image,candidate["candidate_image_id"]],report["_appsec"]["scanner_image"])
         a,b={},{}
