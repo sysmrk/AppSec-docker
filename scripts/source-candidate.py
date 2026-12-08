@@ -48,19 +48,27 @@ def inventory(raw):
     return result
 
 
-def compare_inventory(before,after,contract):
+def compare_inventory(before,after,contract,candidates=None):
     expected=dict(before)
-    local=contract["source_version"]+"+appsec1"
-    required={(r["package"],r["architecture"]) for r in contract["required_binaries"]}
-    for key in required:
-        if expected.get(key)!=(contract["source_version"],contract["source"],contract["source_version"],"install"):
+    gate=runpy.run_path(str(SCRIPTS/"source-build-target.py"))
+    local=gate["local_source_version"](contract)
+    required=gate["baseline_versions"](contract)
+    if candidates is None:
+        if gate["mixed_versions"](contract):
+            raise ValueError("Mixed candidate manifest required")
+        candidates={key:local for key in required}
+    if set(candidates)!=set(required):
+        raise ValueError("Candidate version coverage mismatch")
+    for key,version in required.items():
+        if expected.get(key)!=(version,contract["source"],contract["source_version"],"install"):
             raise ValueError("Original source sibling identity mismatch")
-        expected[key]=(local,contract["source"],local,"install")
+        gate["check_output_version"](contract,{"package":key[0],"architecture":key[1],"version":candidates[key],"source_version":local})
+        expected[key]=(candidates[key],contract["source"],local,"install")
     if after!=expected:
         raise ValueError("Candidate installed inventory differs from exact approved transaction")
     return {"before_count":len(before),"after_count":len(after),
             "upgraded_count":len(required),"added_count":0,"removed_count":0,
-            "upgrades":[{"package":p,"architecture":a,"before":before[(p,a)][0],"after":local}
+            "upgrades":[{"package":p,"architecture":a,"before":before[(p,a)][0],"after":candidates[(p,a)]}
                         for p,a in sorted(required)]}
 
 
@@ -186,7 +194,7 @@ def prepare(contract,quarantine,inspection):
             candidate=deps["docker_image"](candidate_id)
             lineage(base,candidate)
             after=inventory(deps["run_target"](candidate_id,"/usr/bin/dpkg-query",["-W","-f="+deps["FORMAT"]]))
-            observed=compare_inventory(before,after,contract)
+            observed=compare_inventory(before,after,contract,{(r["package"],r["architecture"]):r["version"] for r in rows})
             if deps["run_target"](candidate_id,"/usr/bin/dpkg",["--audit"]).strip():
                 raise ValueError("Candidate package database audit failed")
             if inventory(deps["run_target"](image,"/usr/bin/dpkg-query",["-W","-f="+deps["FORMAT"]]))!=before:

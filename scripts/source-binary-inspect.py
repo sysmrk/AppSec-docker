@@ -162,11 +162,15 @@ def inspect(quarantine,baseline,contract,work):
         newpath=quarantine/row["file"]
         if digest(oldpath)!=old["sha256"] or digest(newpath,row["bytes"])!=row["sha256"]:
             raise ValueError("Binary digest mismatch")
-        # This pilot blocks binNMU or mixed binary/source versions.
-        if old["version"]!=contract["source_version"]:
-            raise ValueError("Baseline binary/source version mismatch")
-        oldmeta=tools["inspect_deb"](oldpath,contract["source"],old["version"],architecture)
-        newmeta=tools["inspect_deb"](newpath,contract["source"],contract["source_version"]+"+appsec1",architecture)
+        if old["version"]!=gate["baseline_versions"](contract)[key]:
+            raise ValueError("Baseline version mismatch")
+        if gate["mixed_versions"](contract):
+            oldmeta=tools["inspect_deb"](oldpath,contract["source"],old["version"],architecture,source_version=contract["source_version"])
+            newmeta=tools["inspect_deb"](newpath,contract["source"],row["version"],architecture,source_version=gate["local_source_version"](contract))
+        else:
+            oldmeta=tools["inspect_deb"](oldpath,contract["source"],old["version"],architecture)
+            newmeta=tools["inspect_deb"](newpath,contract["source"],gate["local_source_version"](contract),architecture)
+        gate["check_output_version"](contract,newmeta)
         if (oldmeta["package"],oldmeta["architecture"])!=key or newmeta!=row:
             raise ValueError("Independent binary identity mismatch")
         left=work/("old-"+str(i));right=work/("new-"+str(i))

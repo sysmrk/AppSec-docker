@@ -6,6 +6,7 @@ before any candidate installation.
 """
 import hashlib
 import json
+import runpy
 import os
 from pathlib import Path
 import re
@@ -27,10 +28,11 @@ CHUNK=1024*1024
 def manifest(result,contract):
     if not isinstance(result,dict) or result.get("status")!="disposable_build_completed":
         raise ValueError("Build did not complete")
+    gate=runpy.run_path(str(Path(__file__).resolve().parent/"source-build-target.py"))
     build=result.get("build") or {}
     if (build.get("status")!="built" or build.get("target_image_id")!=contract["target_image_id"]
             or build.get("architecture")!=contract["architecture"]
-            or build.get("local_version")!=contract["source_version"]+"+appsec1"
+            or build.get("local_version")!=gate["local_source_version"](contract)
             or (build.get("required_output_coverage") or {}).get("status")!="complete"
             or result.get("publication_authorized") is not False or result.get("verified_fix_count") is not None):
         raise ValueError("Build evidence differs from expected target")
@@ -52,10 +54,11 @@ def manifest(result,contract):
         if (not isinstance(name,str) or not FILENAME.fullmatch(name) or name in names
                 or not isinstance(digest,str) or not SHA.fullmatch(digest)
                 or type(size) is not int or not 0<size<=MAX_FILE
-                or row.get("source")!=contract["source"] or row.get("version")!=build["local_version"]
+                or row.get("source")!=contract["source"]
                 or not isinstance(identity[0],str) or identity[1] not in (contract["architecture"],"all")
                 or identity in seen):
             raise ValueError("Invalid or duplicate output metadata")
+        gate["check_output_version"](contract,row)
         names.add(name)
         seen.add(identity)
         if identity in required:

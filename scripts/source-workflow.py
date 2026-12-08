@@ -26,19 +26,20 @@ FINAL_SCAN_LABEL="candidate"
 
 def verify_contract_inventory(contract,index):
     """Bind all source sibling identities to the verified initial inventory."""
-    required={(r["package"],r["architecture"]) for r in contract["required_binaries"]}
+    gate=runpy.run_path(str(SCRIPTS/"source-build-target.py"))
+    required=gate["baseline_versions"](contract)
     observed=set()
     for name,entries in index.items():
         for binary,source,version,architecture in entries:
             if source!=contract["source"]:
                 continue
-            if version!=contract["source_version"] or binary!=version:
-                raise ValueError("Mixed or mismatched installed source versions")
             key=(name,architecture)
+            if version!=contract["source_version"] or binary!=required.get(key):
+                raise ValueError("Mismatched source or binary version")
             if key in observed:
                 raise ValueError("Ambiguous installed binary identity")
             observed.add(key)
-    if observed!=required:
+    if observed!=set(required):
         raise ValueError("Target contract differs from full installed source inventory")
     return len(observed)
 

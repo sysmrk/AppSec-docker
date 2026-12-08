@@ -25,7 +25,7 @@ def run(args, cwd, timeout):
                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode
 
 
-def inspect_deb(path, source, version, arch):
+def inspect_deb(path, source, version, arch, *, source_version=None):
     if not stat.S_ISREG(path.lstat().st_mode) or not 0 < path.stat().st_size <= MAX_DEB_BYTES:
         raise ValueError("Invalid binary archive")
     info = subprocess.run(["dpkg-deb","-f",str(path),"Package","Version","Architecture","Source"],
@@ -38,16 +38,20 @@ def inspect_deb(path, source, version, arch):
         fields[key]=value
     name=fields.get("Package","")
     source_field=fields.get("Source",name)
-    if (not NAME.fullmatch(name) or fields.get("Version")!=version or
-            fields.get("Architecture") not in (arch,"all") or
-            source_field not in (source,source+" ("+version+")")):
+    binary=fields.get("Version","")
+    match=re.fullmatch(r"([a-z0-9][a-z0-9+.-]*)(?: \(([^()]+)\))?",source_field)
+    actual_source_version=(match[2] or binary) if match else None
+    if (not NAME.fullmatch(name) or not VERSION.fullmatch(binary)
+            or (version is not None and binary!=version)
+            or fields.get("Architecture") not in (arch,"all") or not match
+            or match[1]!=source or actual_source_version!=(source_version if source_version is not None else version)):
         raise ValueError("Unexpected binary package identity")
     h=hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda:stream.read(1024*1024),b""):
             h.update(block)
-    return {"package":name,"version":version,"architecture":fields["Architecture"],
-            "source":source,"file":path.name,"sha256":h.hexdigest(),"bytes":path.stat().st_size}
+    return {"package":name,"version":binary,"architecture":fields["Architecture"],
+            "source":source,**({"source_version":actual_source_version} if source_version is not None else {}),"file":path.name,"sha256":h.hexdigest(),"bytes":path.stat().st_size}
 
 
 def build(target, work, source, version, patches, contract):
@@ -60,7 +64,8 @@ def build(target, work, source, version, patches, contract):
     if not patches or any(p["status"]!="applied_to_disposable_source" for p in patches):
         return {**result,"reason":"Incomplete patch application"}
     # Distinct local version prevents confusion with the official unmodified archive.
-    local=version+"+appsec1"
+    gate=runpy.run_path(str(Path(__file__).resolve().parent/"source-build-target.py"))
+    local=gate["local_source_version"](contract)
     if not VERSION.fullmatch(local):
         raise ValueError("Local version exceeds limit")
     try:
@@ -92,7 +97,10 @@ def build(target, work, source, version, patches, contract):
         files=sorted(work.glob("*.deb"))
         if not 1<=len(files)<=MAX_DEBS:
             raise ValueError("Unexpected binary count")
-        binaries=[inspect_deb(p,source,local,arch) for p in files]
+        binaries=[inspect_deb(p,source,None,arch,source_version=local) if gate["mixed_versions"](contract)
+                  else inspect_deb(p,source,local,arch) for p in files]
+        for row in binaries:
+            gate["check_output_version"](contract,row)
         if len({(p["package"],p["architecture"]) for p in binaries})!=len(binaries):
             raise ValueError("Duplicate output package identity")
         coverage=gate["coverage"](contract,binaries)

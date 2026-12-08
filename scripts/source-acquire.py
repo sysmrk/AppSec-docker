@@ -149,12 +149,16 @@ def source_check(folder,source,version,keyring,fingerprint):
 
 def baseline_check(folder,contract):
     inspector=runpy.run_path(str(SCRIPTS/"source-build-gate.py"))["inspect_deb"]
+    gate=runpy.run_path(str(SCRIPTS/"source-build-target.py"))
+    pins=gate["baseline_versions"](contract)
     rows=[]
     for path in sorted(folder.iterdir()):
         if not path.name.endswith(".deb"):
             raise ValueError("Unexpected baseline input")
         try:
-            row=inspector(path,contract["source"],contract["source_version"],contract["architecture"])
+            row=inspector(path,contract["source"],None,contract["architecture"],source_version=contract["source_version"]) if gate["mixed_versions"](contract) else inspector(path,contract["source"],contract["source_version"],contract["architecture"])
+            if pins.get((row["package"],row["architecture"]))!=row["version"]:
+                raise ValueError("Baseline version differs from contract")
         except subprocess.SubprocessError as exc:
             raise ValueError("Baseline binary metadata rejected") from exc
         rows.append({k:row[k] for k in ("package","architecture","version","file","sha256")})
@@ -190,7 +194,7 @@ def prepare(a):
                             lambda p:source_check(p,source,version,a.original_keyring,a.original_fingerprint))
         reference,ra=ordered(a.acquisition_image,release,catalog,"source",[source+"="+a.reference_version],root/"reference",
                              lambda p:source_check(p,source,a.reference_version,a.reference_keyring,a.reference_fingerprint))
-        pins=[r["package"]+(":"+r["architecture"] if r["architecture"]!="all" else "")+"="+version
+        pins=[r["package"]+(":"+r["architecture"] if r["architecture"]!="all" else "")+"="+r.get("binary_version",version)
               for r in contract["required_binaries"]]
         baseline,ba=ordered(a.acquisition_image,release,catalog,"binary",pins,root/"baseline",
                             lambda p:baseline_check(p,contract))

@@ -11,7 +11,8 @@ def findings(report,names,version,cves):
             name,cve=v.get("PkgName"),v.get("VulnerabilityID")
             if name not in names or cve not in cves:
                 continue
-            if v.get("InstalledVersion")!=version or v.get("Severity") not in ("HIGH","CRITICAL"):
+            expected=version.get(name) if isinstance(version,dict) else version
+            if v.get("InstalledVersion")!=expected or v.get("Severity") not in ("HIGH","CRITICAL"):
                 raise ValueError("Unexpected mapped finding identity")
             rows[(name,cve)]+=1
     return rows
@@ -39,8 +40,16 @@ def review(reference,export,candidate,inspection,elf,before,after,contract):
         raise ValueError("Installed archive set differs from build export")
     names={r["package"] for r in contract["required_binaries"]}
     cves={r["cve"] for r in reference["associations"]}
-    old=findings(before,names,contract["source_version"],cves)
-    new=findings(after,names,contract["source_version"]+"+appsec1",cves)
+    if contract.get("schema")=="appsec.source-build-target/v2":
+        old_versions={r["package"]:r["binary_version"] for r in contract["required_binaries"]}
+        new_versions={r["package"]:r["after"] for r in candidate["inventory"]["upgrades"]}
+        if set(old_versions)!=names or set(new_versions)!=names:
+            raise ValueError("Mixed advisory identity mismatch")
+        old=findings(before,names,old_versions,cves)
+        new=findings(after,names,new_versions,cves)
+    else:
+        old=findings(before,names,contract["source_version"],cves)
+        new=findings(after,names,contract["source_version"]+"+appsec1",cves)
     checked={r["package"] for r in inspection["packages"]
              if r["before_elf_count"]>0 and r["after_elf_count"]>0}
     if elf["status"]!="checked_elf_bytes_match":

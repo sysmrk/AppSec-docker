@@ -34,3 +34,20 @@ class DependencyPreflightTests(unittest.TestCase):
                     raw.replace("example-common\t1.0-1","example-common\t1.0-2")):
             with self.assertRaises(ValueError):
                 m.exact_installed(bad,c)
+
+    def test_mixed_transaction(self):
+        c,raw=self.fixture()
+        c["schema"]="appsec.source-build-target/v2"
+        c["required_binaries"][0]["binary_version"]="1:1.0-1"
+        c["required_binaries"][1]["binary_version"]="1.0-1"
+        raw=raw.replace("example\t1.0-1","example\t1:1.0-1")
+        installed=m.exact_installed(raw,c)
+        versions={("example","amd64"):"1:1.0-1+zzappsec1",("example-common","all"):"1.0-1+zzappsec1"}
+        sim=("2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n"
+             "Inst example [1:1.0-1] (1:1.0-1+zzappsec1 local [amd64])\n"
+             "Inst example-common [1.0-1] (1.0-1+zzappsec1 local [all])\n"
+             "Conf example (1:1.0-1+zzappsec1 local [amd64])\n"
+             "Conf example-common (1.0-1+zzappsec1 local [all])\n")
+        self.assertEqual(len(m.transaction(sim,installed,versions)),2)
+        with self.assertRaises(ValueError):
+            m.transaction(sim.replace("1:1.0-1+zzappsec1","1.0-1+zzappsec1"),installed,versions)

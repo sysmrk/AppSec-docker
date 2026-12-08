@@ -33,7 +33,8 @@ FORMAT=r'${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${so
 
 def exact_installed(output,contract):
     found={}
-    expected={(p["package"],p["architecture"]) for p in contract["required_binaries"]}
+    gate=runpy.run_path(str(SCRIPTS/"source-build-target.py"))
+    expected=gate["baseline_versions"](contract)
     for line in output.splitlines():
         fields=line.split("\t")
         if len(fields)!=7:
@@ -49,15 +50,18 @@ def exact_installed(output,contract):
         key=(package,arch)
         if (not NAME.fullmatch(package) or (sep and suffix!=arch) or
                 key in found or version!=contract["source_version"] or
-                binary!=version or want!="install"):
+                binary!=expected.get(key) or want!="install"):
             raise ValueError("Mixed, held or unsupported source binary inventory")
         found[key]=binary
-    if set(found)!=expected:
+    if found!=expected:
         raise ValueError("Actual installed source siblings differ from target contract")
     return found
 
 
 def transaction(output,installed,local_version):
+    versions=local_version if isinstance(local_version,dict) else {k:local_version for k in installed}
+    if set(versions)!=set(installed):
+        raise ValueError("Candidate version coverage mismatch")
     summary=SUMMARY.findall(output)
     if len(summary)!=1 or tuple(map(int,summary[0][:3]))!=(len(installed),0,0):
         raise ValueError("Transaction would change unexpected packages")
@@ -77,7 +81,7 @@ def transaction(output,installed,local_version):
             if not m:
                 raise ValueError("Unrecognized APT install action")
             key=resolve(m[1])
-            if key in upgrades or m[2]!=installed[key] or m[3]!=local_version:
+            if key in upgrades or m[2]!=installed[key] or m[3]!=versions[key]:
                 raise ValueError("Unexpected binary version in transaction")
             upgrades[key]=m[3]
         if line.startswith("Conf "):
@@ -85,7 +89,7 @@ def transaction(output,installed,local_version):
             if not m:
                 raise ValueError("Unrecognized APT configure action")
             key=resolve(m[1])
-            if key in configured or m[2]!=local_version:
+            if key in configured or m[2]!=versions[key]:
                 raise ValueError("Unexpected configuration action")
             configured.add(key)
     if set(upgrades)!=set(installed) or configured!=set(installed):
@@ -187,7 +191,7 @@ def preflight(contract,quarantine,inspection):
         run_target(image,"/usr/bin/apt-get",[*common,"check"],mounts)
         output=run_target(image,"/usr/bin/apt-get",[*common,"--no-remove","--only-upgrade","install",
                            *["/appsec-quarantine/"+r["file"] for r in selected]],mounts)
-    upgrades=transaction(output,installed,contract["source_version"]+"+appsec1")
+    upgrades=transaction(output,installed,{(r["package"],r["architecture"]):r["version"] for r in selected})
     # Recheck original bytes after simulation, for consistency of the receipt.
     validate_receipts(quarantine,inspection,contract)
     return {"schema":"appsec.source-dependency-preflight/v1","status":"exact_upgrade_simulated",

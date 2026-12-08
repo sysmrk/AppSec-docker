@@ -33,3 +33,14 @@ class CandidateTests(unittest.TestCase):
             m.lineage(base,{**new,"Config":{**new["Config"],"User":"root"}})
         with self.assertRaises(ValueError):
             m.lineage(base,{**new,"RootFS":{"Layers":["x","b"]}})
+
+    def test_mixed_candidate_inventory(self):
+        c,b,a=self.fixture()
+        c["schema"]="appsec.source-build-target/v2"
+        c["required_binaries"][0]["binary_version"]="1:1.0-1"
+        key=("example","amd64")
+        b[key]=("1:1.0-1","example","1.0-1","install")
+        a[key]=("1:1.0-1+zzappsec1","example","1.0-1+zzappsec1","install")
+        self.assertEqual(m.compare_inventory(b,a,c,{key:a[key][0]})["upgrades"][0]["after"],a[key][0])
+        with self.assertRaises(ValueError):
+            m.compare_inventory(b,a,c,{key:"1.0-1+zzappsec1"})

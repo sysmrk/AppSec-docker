@@ -37,3 +37,21 @@ class SourceBuildTargetTests(unittest.TestCase):
         d["distribution"]="alpine"
         with self.assertRaises(ValueError):
             m.validate(d,"example","1.0-1")
+
+    def test_mixed_version_strict_upgrade(self):
+        c=self.fixture()
+        c["schema"]="appsec.source-build-target/v2"
+        c["required_binaries"][0]["binary_version"]="1.0-1+b1"
+        c["required_binaries"][1]["binary_version"]="1:1.0-1"
+        m.validate(c,"example","1.0-1")
+        local=m.local_source_version(c)
+        row={"package":"example","architecture":"amd64","version":local,"source_version":local}
+        m.check_output_version(c,row)
+        with self.assertRaises(ValueError):
+            m.check_output_version(c,{**row,"version":"1.0-1+appsec1"})
+        epoch={"package":"example-common","architecture":"all","version":"1:"+local,"source_version":local}
+        m.check_output_version(c,epoch)
+        with self.assertRaises(ValueError):
+            m.check_output_version(c,{**epoch,"version":local})
+        with self.assertRaises(ValueError):
+            m.check_output_version(c,{**epoch,"source_version":"1.0-1"})
