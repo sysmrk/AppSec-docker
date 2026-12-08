@@ -330,10 +330,37 @@ def _attempt(plan,report,catalog,stable,authorized):
     selected=stable
     selected_result=None
     current_plan={**plan,"updates":dict(plan["updates"])}
+    # V5 candidates are contiguous source groups, ordered newest first.
+    # Do not commit a version-only option before trying the other signed
+    # versions against the *same* accepted baseline.
+    prefer_reduction=comprehensive_v5()
+    pending=None
+    def retain(candidate,result,source):
+        nonlocal selected,selected_result,current_plan
+        if result["status"]=="selected_local_version_only":
+            version_only_groups.append(source)
+        previous=selected
+        selected=candidate
+        selected_result=result
+        accepted_groups.append(source)
+        current_plan={**current_plan,"updates":dict(selected["updated_packages"])}
+        if previous is not None and previous is not stable:
+            cleanup(previous)
+
+    def finish_pending():
+        nonlocal pending
+        if pending is not None:
+            candidate,result,source,index=pending
+            pending=None
+            attempts[index]["retention_decision"]="retained_version_only_no_reducing_alternative"
+            retain(candidate,result,source)
+
     try:
         attempted_sources=set()
         skipped_alternatives=0
         for chosen in ranked:
+            if pending is not None and pending[2]!=chosen["source"]:
+                finish_pending()
             if chosen["source"] in accepted_groups:
                 skipped_alternatives+=1
                 continue
@@ -355,19 +382,28 @@ def _attempt(plan,report,catalog,stable,authorized):
             attempted_sources.add(chosen["source"])
             if result["status"] not in LOCAL_RETAINED:
                 continue
-            if result["status"]=="selected_local_version_only":
-                version_only_groups.append(chosen["source"])
-            previous=selected
-            selected=candidate
-            selected_result=result
-            accepted_groups.append(chosen["source"])
-            current_plan={**current_plan,"updates":dict(selected["updated_packages"])}
-            if previous is not None and previous is not stable:
-                cleanup(previous)
+            if prefer_reduction and result["status"]=="selected_local_version_only" and result.get("trivy_net_reduction",0)<=0:
+                # Ranked versions are descending. Keep the first eligible
+                # version-only image as a fallback, not as the next baseline.
+                if pending is None:
+                    pending=(candidate,result,chosen["source"],len(attempts)-1)
+                    attempts[-1]["retention_decision"]="provisional_version_only"
+                else:
+                    attempts[-1]["retention_decision"]="discarded_lower_rank_version_only"
+                    cleanup(candidate)
+                continue
+            if pending is not None:
+                prior,_,_,index=pending
+                cleanup(prior)
+                pending=None
+                attempts[index]["retention_decision"]="discarded_for_reducing_alternative"
+            attempts[-1]["retention_decision"]="retained"
+            retain(candidate,result,chosen["source"])
+        finish_pending()
         eligible_sources={c["source"] for c in ranked}
         summary={"attempts":attempts,"eligible_groups":len(eligible_sources),"trial_limit":limit,
                  "candidate_group_review":candidate_group_review(plan,catalog,ranked),
-                 "strategy":"all_eligible_version_options" if comprehensive_v5() else "bounded_legacy_trials",
+                 "strategy":"prefer_observed_reduction_over_version_only" if prefer_reduction else "bounded_legacy_trials",
                  "unattempted_sources":sorted(eligible_sources-attempted_sources),
                  "eligible_version_options":len(ranked),"skipped_alternatives":skipped_alternatives,
                  "accepted_groups":accepted_groups,"accepted_group_count":len(accepted_groups),
@@ -383,6 +419,8 @@ def _attempt(plan,report,catalog,stable,authorized):
         return stable,{**attempts[-1],**summary,
                        "message":"No attempted Backports group passed the local security gate"}
     except BaseException:
+        if pending is not None:
+            cleanup(pending[0])
         if selected is not stable:
             cleanup(selected)
         raise

@@ -141,3 +141,49 @@ class TrialTests(unittest.TestCase):
             self.assertIsNone(t.select(plan,catalog))
         with self.assertRaises(ValueError):
             t.cumulative_archive_pins(plan,None,chosen)
+
+    def test_v5_version_only_does_not_skip_reducing_alternative(self):
+        plan={"mirror":"iut","mirror_priority":["iut"],"updates":{}}
+        stable={"candidate":"stable","updated_packages":{}}
+        newer={"candidate":"newer","updated_packages":{"a":{"before":"1","after":"3"}}}
+        reducing={"candidate":"reducing","updated_packages":{"a":{"before":"1","after":"2"}}}
+        groups=[{"source":"a","version_rank":1},{"source":"a","version_rank":2}]
+        nofix={"status":"selected_local_version_only","trivy_net_reduction":0}
+        fixed={"status":"selected_local_candidate","trivy_net_reduction":1}
+        with patch.object(t,"comprehensive_v5",return_value=True),patch.object(t.independent_scan,"enabled",return_value=True),patch.object(t,"ranked_candidates",return_value=groups),patch.object(t.job_watch,"checkpoint"),patch.object(t,"cleanup") as cleanup,patch.object(t,"_attempt_one",side_effect=[(newer,nofix),(reducing,fixed)]) as attempt:
+            candidate,result=t._attempt(plan,{}, {},stable,["iut"])
+        self.assertIs(candidate,reducing)
+        self.assertIs(attempt.call_args_list[1].args[2],stable)
+        self.assertEqual(attempt.call_args_list[1].args[0]["updates"],{})
+        cleanup.assert_called_once_with(newer)
+        self.assertEqual(result["version_only_groups"],[])
+        self.assertEqual(result["attempts"][0]["retention_decision"],"discarded_for_reducing_alternative")
+        self.assertEqual(result["accepted_groups"],["a"])
+
+    def test_v5_preserves_newest_version_only_when_all_alternatives_fail(self):
+        plan={"mirror":"iut","mirror_priority":["iut"],"updates":{}}
+        stable={"candidate":"stable","updated_packages":{}}
+        newer={"candidate":"newer","updated_packages":{"a":{"before":"1","after":"3"}}}
+        lower={"candidate":"lower","updated_packages":{"a":{"before":"1","after":"2"}}}
+        groups=[{"source":"a","version_rank":1},{"source":"a","version_rank":2},{"source":"a","version_rank":3},{"source":"b"}]
+        nofix={"status":"selected_local_version_only","trivy_net_reduction":0}
+        reject={"status":"rejected"}
+        with patch.object(t,"comprehensive_v5",return_value=True),patch.object(t.independent_scan,"enabled",return_value=True),patch.object(t,"ranked_candidates",return_value=groups),patch.object(t.job_watch,"checkpoint"),patch.object(t,"cleanup") as cleanup,patch.object(t,"_attempt_one",side_effect=[(newer,nofix),(lower,nofix),(stable,reject),(newer,reject)]) as attempt:
+            candidate,result=t._attempt(plan,{}, {},stable,["iut"])
+        self.assertIs(candidate,newer)
+        self.assertIs(attempt.call_args_list[2].args[2],stable)
+        self.assertIs(attempt.call_args_list[3].args[2],newer)
+        cleanup.assert_called_once_with(lower)
+        self.assertEqual(result["version_only_groups"],["a"])
+        self.assertEqual(result["attempts"][0]["retention_decision"],"retained_version_only_no_reducing_alternative")
+
+    def test_v5_cancellation_cleans_provisional_only(self):
+        from appsecctl.workflow_control import StopRequested
+        plan={"mirror":"iut","updates":{}}
+        stable={"candidate":"stable","updated_packages":{}}
+        newer={"candidate":"newer","updated_packages":{}}
+        groups=[{"source":"a"},{"source":"a"}]
+        with patch.object(t,"comprehensive_v5",return_value=True),patch.object(t.independent_scan,"enabled",return_value=True),patch.object(t,"ranked_candidates",return_value=groups),patch.object(t.job_watch,"checkpoint",side_effect=[None,StopRequested("stopped")]),patch.object(t,"cleanup") as cleanup,patch.object(t,"_attempt_one",return_value=(newer,{"status":"selected_local_version_only","trivy_net_reduction":0})):
+            with self.assertRaises(StopRequested):
+                t._attempt(plan,{}, {},stable,["iut"])
+        cleanup.assert_called_once_with(newer)

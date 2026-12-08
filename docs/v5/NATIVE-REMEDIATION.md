@@ -580,3 +580,15 @@ The latest real UBI contract must pass before declaring the adapter validated.
 Oracle historical fixture provenance: https://github.com/anchore/grype/issues/3750
 (the digest identifies an old official image; availability and in-scope
 findings must be checked in CI, not assumed).
+
+### Prefer actual observed reduction to version-only upgrades
+
+In V5, a successful signed version-only trial with zero Trivy reduction is
+provisional. Further eligible versions of the same source are tested
+against the unchanged accepted baseline. The first reducing non-regressing
+candidate wins; if none reduces findings, the highest ranked eligible
+version-only candidate is retained. A discarded temporary candidate is
+not an installed downgrade. Already accepted previous groups remain pinned.
+The attempts record includes retention_decision and discarded alternatives.
+This can increase scan/build time and does not guarantee additional CVE
+reduction if no alternate archive exists. Legacy trial behavior is unchanged.
