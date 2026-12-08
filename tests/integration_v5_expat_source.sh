@@ -54,32 +54,29 @@ expected={"exit_code":0,"stdout_sha256":hashlib.sha256(b"").hexdigest()}
 (root/"probes.json").write_text(json.dumps({"schema":"appsec.runtime-probes/v1","probes":[
     {"name":"xml-parse","argv":["/usr/bin/xmlwf","/appsec-ci-fixture.xml"],"timeout_seconds":15,"baseline":expected,"candidate":expected}]}))
 PY
-python3 "$repo/scripts/source-patch-discovery.py" --image "$builder" --source expat --version 2.5.0-1 \
-  --reference-dsc "$fixture/fixed/expat_2.5.0-1+deb12u1.dsc" --reference-keyring "$fixture/fixed/keyring.gpg" \
-  --reference-fingerprint "$(cat "$fixture/fixed/fingerprint")" --reference-version 2.5.0-1+deb12u1 \
-  --cve CVE-2024-45490 --output "$fixture/discovery"
-# Only verified selected patch bytes are staged for the unprivileged workflow.
-chmod 755 "$fixture/discovery" "$fixture/discovery/patches"
-chmod 644 "$fixture/discovery/patches/"* "$fixture/discovery/advisory-map.json"
-cp "$fixture/discovery/discovery.json" "$work/discovery-evidence.json"
 scanner=$(docker image inspect --format '{{.Id}}' aquasec/trivy:latest)
-python3 "$repo/scripts/source-workflow.py" --allow-lab-workflow \
+python3 "$repo/scripts/source-lab-run.py" --allow-lab-run \
+  --target-contract "$fixture/contract.json" --cve CVE-2024-45490 \
   --builder-image "$builder" --inspector-image "$builder" --scanner "$scanner" \
   --db-cache "$APPSEC_CI_DB_CACHE" --reader "$APPSEC_CI_DB_READER" \
-  --dsc "$fixture/old/expat_2.5.0-1.dsc" --keyring "$fixture/old/keyring.gpg" \
-  --fingerprint "$(cat "$fixture/old/fingerprint")" --patches "$fixture/discovery/patches" \
-  --reference-dsc "$fixture/fixed/expat_2.5.0-1+deb12u1.dsc" --reference-keyring "$fixture/fixed/keyring.gpg" \
+  --prepared-original-dsc "$fixture/old/expat_2.5.0-1.dsc" --original-keyring "$fixture/old/keyring.gpg" \
+  --original-fingerprint "$(cat "$fixture/old/fingerprint")" \
+  --prepared-reference-dsc "$fixture/fixed/expat_2.5.0-1+deb12u1.dsc" --reference-keyring "$fixture/fixed/keyring.gpg" \
   --reference-fingerprint "$(cat "$fixture/fixed/fingerprint")" --reference-version 2.5.0-1+deb12u1 \
-  --advisory-map "$fixture/discovery/advisory-map.json" \
-  --baseline "$fixture/baseline" --target-contract "$fixture/contract.json" \
-  --probes "$fixture/probes.json" --output "$work/workflow" > "$work/summary.json" || {
+  --prepared-baseline "$fixture/baseline" --probes "$fixture/probes.json" --output "$work/run" > "$work/summary.json" || {
     cat "$work/summary.json"
-    for file in "$work/workflow/"*.json; do
-      case "$file" in */original.json|*/candidate.json|*/scan-comparison.json|*/direct-db-review.json) ;; *) cat "$file";; esac
-    done
     exit 1
   }
-python3 - "$work/workflow" "$fixture" <<'PY'
+python3 - "$work/run" <<'PY'
+import json,sys,pathlib
+p=pathlib.Path(sys.argv[1]); r=json.loads((p/"run-summary.json").read_text())
+assert r["status"]=="lab_evidence_complete",r
+assert r["stages"]["acquisition"]=="operator_prepared_inputs"
+assert r["stages"]["patch_discovery"]==r["stages"]["source_workflow"]=="completed"
+assert r["verified_fix_count"] is None and not r["publication_authorized"]
+print("PASS unified source lab run",json.dumps(r))
+PY
+python3 - "$work/run/workflow" "$work/run" <<'PY'
 import json,sys,pathlib
 p=pathlib.Path(sys.argv[1]); f=pathlib.Path(sys.argv[2])
 def load(name): return json.loads((p/name).read_text())

@@ -172,6 +172,15 @@ def workflow(a,output):
                 reference=None
                 if a.reference_dsc:
                     current="signed_reference_patch_verification"
+                    from appsecctl import source_advisory_evidence
+                    mapping=helper["read_json"](a.advisory_map,65536)
+                    cves={r["cve"] for r in mapping["associations"]}
+                    names={r["package"] for r in contract["required_binaries"]}
+                    versions={r["package"]:r.get("binary_version",contract["source_version"])
+                              for r in contract["required_binaries"]}
+                    observed=source_advisory_evidence.findings(before["raw_report"],names,versions,cves)
+                    if not cves or {c for _,c in observed}!=cves:
+                        raise ValueError("Requested CVEs are not all present in fresh scoped target findings")
                     reference=step("source-reference-patches.py",["--image",a.inspector_image,
                          "--source",contract["source"],"--version",contract["source_version"],
                          "--reference-dsc",a.reference_dsc,"--reference-keyring",a.reference_keyring,
