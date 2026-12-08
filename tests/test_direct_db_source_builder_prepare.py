@@ -30,3 +30,27 @@ class SourceBuilderTests(unittest.TestCase):
             acquire=m.runpy.run_path(str(m.SCRIPTS/"source-acquire.py"))
             with self.assertRaises(ValueError):
                 acquire["authorized"](["iut","debian"])
+
+    def test_verified_cleartext_is_required(self):
+        from types import SimpleNamespace
+        import tempfile
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"signed.dsc"
+            p.write_bytes(b"signed")
+            contract={"source":"example","source_version":"1","architecture":"amd64",
+                      "release":"13","target_image_id":"sha256:"+"a"*64}
+            evidence={"dsc_sha256":hashlib.sha256(b"signed").hexdigest(),"archives":{"source.tar.gz":{}}}
+            gate={"validate":lambda c,*args:c}
+            acquire={"authorized":lambda names:{"iut":("a","b")}}
+            verifier={"verify":lambda *args:evidence,"verify_signature":lambda *args:"Build-Depends: make\n",
+                      "manifest":lambda *args:evidence["archives"]}
+            def lookup(path):
+                return {"source-build-target.py":gate,"source-acquire.py":acquire,
+                        "verify-source-bundle.py":verifier}[Path(path).name]
+            def provision(base,info,release,dsc,endpoints):
+                self.assertEqual(dsc.read_bytes(),b"Build-Depends: make\n")
+                return {"builder_image_id":"sha256:"+"b"*64}
+            with patch.object(m.runpy,"run_path",side_effect=lookup),patch.object(m.apt,"inspect",return_value={}),patch.object(m,"provision_once",side_effect=provision):
+                out=m.prepare("sha256:"+"c"*64,contract,p,p,"A"*40,["iut"])
+            self.assertEqual(out["verified_dependency_control_sha256"],hashlib.sha256(b"Build-Depends: make\n").hexdigest())

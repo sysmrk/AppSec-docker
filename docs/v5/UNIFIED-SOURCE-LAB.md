@@ -48,3 +48,9 @@ VM with enforced outbound policy and disk quotas. The independent archive
 hash binding of every dependency is not provided. The Expat CI exercises
 automatic preparation against official Debian repositories in the CI lab,
 not domestic mirrors. Pre-existing trusted inspector and scanner required.
+
+The dependency control file passed to APT and dpkg-checkbuilddeps is the
+cleartext from a second pinned GPG verification of the exact signed DSC.
+Its archive manifest is compared again to the previously verified bundle,
+and its SHA256 is recorded separately. This handles dpkg-checkbuilddeps'
+rejection of clearsigned input without skipping signature verification.

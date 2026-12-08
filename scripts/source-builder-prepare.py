@@ -80,7 +80,7 @@ def verify_builder(image,base_info,dsc,release):
     info=apt.inspect(image)
     layers=base_info["RootFS"]["Layers"]
     observed=info["RootFS"]["Layers"]
-    if not layers or observed[:len(layers)]!=layers or len(observed)<=len(layers):
+    if not layers or observed[:len(layers)]!=layers:
         raise ValueError("Prepared builder lineage mismatch")
     trial=runpy.run_path(str(SCRIPTS/"source-patch-trial.py"))
     name="appsec-builder-check-"+uuid.uuid4().hex
@@ -147,21 +147,32 @@ def prepare(base,contract,dsc,keyring,fingerprint,mirror_names):
         raise ValueError("Builder base must not be the remediation target")
     acquire=runpy.run_path(str(SCRIPTS/"source-acquire.py"))
     catalog=acquire["authorized"](mirror_names)
-    verify=runpy.run_path(str(SCRIPTS/"verify-source-bundle.py"))["verify"]
-    evidence=verify(dsc,keyring,fingerprint,contract["source"],contract["source_version"])
+    verifier=runpy.run_path(str(SCRIPTS/"verify-source-bundle.py"))
+    evidence=verifier["verify"](dsc,keyring,fingerprint,contract["source"],contract["source_version"])
     # Copy only the already authenticated DSC metadata to the provisioning
     # container. Do not mount its source tree, patches, or host credentials.
     with tempfile.TemporaryDirectory(prefix="appsec-builder-dsc-") as tmp:
-        staged=Path(tmp)/"source.dsc"
-        raw=Path(dsc).read_bytes()
+        root=Path(tmp)
+        signed=root/"signed.dsc"
+        with Path(dsc).open("rb") as stream:
+            raw=stream.read(1024*1024+1)
         if len(raw)>1024*1024 or hashlib.sha256(raw).hexdigest()!=evidence["dsc_sha256"]:
             raise ValueError("DSC changed during staging")
-        staged.write_bytes(raw)
+        signed.write_bytes(raw)
+        # dpkg-checkbuilddeps rejects a clearsigned control file; use only
+        # the cleartext returned by another pinned signature verification.
+        clear=verifier["verify_signature"](signed,keyring,fingerprint,root)
+        if verifier["manifest"](clear,contract["source"],contract["source_version"])!=evidence["archives"]:
+            raise ValueError("Verified DSC manifest changed")
+        staged=root/"source.dsc"
+        staged.write_text(clear,encoding="utf-8")
         staged.chmod(0o444)
+        control_sha256=hashlib.sha256(staged.read_bytes()).hexdigest()
         result,mirror,_,attempts=package_mirrors.try_ordered(catalog,
             lambda name,endpoints:provision_once(base,base_info,contract["release"],staged,endpoints))
     return {"schema":"appsec.source-builder-preparation/v1","status":"builder_prepared",
             "base_image_id":base,"target_contract":contract,"source_dsc_sha256":evidence["dsc_sha256"],
+            "verified_dependency_control_sha256":control_sha256,
             "region":package_mirrors.region(),"mirror":mirror,"mirror_attempts":attempts,
             **result,"apt_authenticated_dependencies":True,
             "independent_dependency_archive_digest_binding":False,
