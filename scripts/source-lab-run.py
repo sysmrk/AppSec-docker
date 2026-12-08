@@ -156,7 +156,7 @@ def run(a,output):
     current="validate_inputs"
     try:
         contract,cves=choose(a,helper,gate)
-        for image in (contract["target_image_id"],a.builder_image,a.inspector_image,a.scanner):
+        for image in (contract["target_image_id"],a.builder_image or a.builder_base,a.inspector_image,a.scanner):
             if not ID.fullmatch(image) or scan_evidence.local_image_id(image)!=image:
                 raise ValueError("Exact local immutable tool and target images required")
         report.update(target_contract=contract,requested_cves=cves,reference_version=a.reference_version)
@@ -202,11 +202,29 @@ def run(a,output):
                 mapping=stage_patches(output/"discovery",root/"patches",cves,helper)
                 readonly.append(root/"patches")
                 report["stages"][current]="completed"
+                builder=a.builder_image
+                if a.builder_base:
+                    current="builder_preparation"
+                    builder_receipt=workflow["step"]("source-builder-prepare.py",["--allow-lab-builder",
+                        "--base-image",a.builder_base,"--target-contract",contract_path,
+                        "--dsc",old,"--keyring",key,"--fingerprint",a.original_fingerprint,
+                        *[v for m in a.builder_mirror for v in ("--mirror",m)]],
+                        output/"builder-preparation.json","builder_prepared",2400)
+                    builder=builder_receipt["builder_image_id"]
+                    if (builder_receipt["target_contract"]!=contract
+                            or builder_receipt["base_image_id"]!=a.builder_base
+                            or not ID.fullmatch(builder)
+                            or scan_evidence.local_image_id(builder)!=builder
+                            or builder_receipt["offline_build_dependency_check"] is not True):
+                        raise ValueError("Prepared builder identity mismatch")
+                    report["builder_image_id"]=builder
+                    report["builder_tag"]=builder_receipt["builder_tag"]
+                    report["stages"][current]="completed"
                 current="source_workflow"
                 dest=output/"workflow"
                 dest.mkdir(mode=0o700)
                 result=workflow["workflow"](SimpleNamespace(
-                    target_contract=contract_path,builder_image=a.builder_image,inspector_image=a.inspector_image,
+                    target_contract=contract_path,builder_image=builder,inspector_image=a.inspector_image,
                     scanner=a.scanner,db_cache=a.db_cache,reader=a.reader,scan_timeout=a.scan_timeout,
                     dsc=old,keyring=key,fingerprint=a.original_fingerprint,patches=root/"patches",
                     reference_dsc=ref,reference_keyring=refkey,reference_fingerprint=a.reference_fingerprint,
@@ -239,8 +257,12 @@ def main():
     p.add_argument("--cve",action="append")
     for key in ("original-keyring","reference-keyring","probes","db-cache","reader","output"):
         p.add_argument("--"+key,type=Path,required=True)
-    for key in ("reference-version","original-fingerprint","reference-fingerprint","builder-image","inspector-image","scanner"):
+    for key in ("reference-version","original-fingerprint","reference-fingerprint","inspector-image","scanner"):
         p.add_argument("--"+key,required=True)
+    builder=p.add_mutually_exclusive_group(required=True)
+    builder.add_argument("--builder-image")
+    builder.add_argument("--builder-base")
+    p.add_argument("--builder-mirror",action="append")
     p.add_argument("--acquisition-image")
     p.add_argument("--mirror",action="append")
     for key in ("prepared-original-dsc","prepared-reference-dsc","prepared-baseline"):
@@ -256,6 +278,8 @@ def main():
             p.error("Use all three prepared inputs without acquisition options")
     elif not a.acquisition_image or not a.mirror or not ID.fullmatch(a.acquisition_image):
         p.error("Trusted immutable acquisition image and ordered mirrors required")
+    if bool(a.builder_base)!=bool(a.builder_mirror):
+        p.error("Automatic builder preparation requires --builder-base and ordered --builder-mirror options")
     if not 1<=a.scan_timeout<=1800:
         p.error("Scan timeout must be 1–1800 seconds")
     os.umask(0o077)

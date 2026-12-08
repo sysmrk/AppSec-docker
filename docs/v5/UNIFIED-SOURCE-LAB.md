@@ -30,3 +30,21 @@ patch dependency closure or semantic CVE fixes, or publish a candidate.
 A missing exact archive or absent CVE filename blocks the full source run.
 The real Expat CI exercises prepared inputs; actual acquisition via
 Iranian mirrors and real util-linux build remain unverified.
+
+Automatic builder preparation: replace --builder-image with --builder-base
+(an independently trusted immutable Debian amd64 image for the same release)
+and ordered repeated --builder-mirror values. The provisioning container
+receives only the authenticated original DSC metadata and uses the same
+region-restricted APT configuration as acquisition. It installs signed
+toolchain packages and resolves build dependencies from the local exact
+DSC, rather than a moving repository source version. The builder is committed
+under a unique local appsec-lab/source-builder tag and validated offline as
+UID 65534 with dpkg-checkbuilddeps and a complete installed package inventory.
+The lab run retains the builder tag for audit/reproduction; remove it when
+finished using its recorded tag. The final source build remains offline.
+Signed dependency maintainer scripts execute during network-enabled APT
+provisioning; mirror policy is not an egress firewall. Use an isolated lab
+VM with enforced outbound policy and disk quotas. The independent archive
+hash binding of every dependency is not provided. The Expat CI exercises
+automatic preparation against official Debian repositories in the CI lab,
+not domestic mirrors. Pre-existing trusted inspector and scanner required.

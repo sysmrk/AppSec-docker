@@ -20,7 +20,7 @@ SCRIPTS=Path(__file__).resolve().parent
 sys.path.insert(0,str(SCRIPTS.parent/"runner"))
 from appsecctl import apt_optimization as apt, package_mirrors as mirrors
 
-SCRIPT=r'''
+APT_SETUP=r'''
 set -eu
 export LC_ALL=C
 . /etc/os-release
@@ -64,6 +64,9 @@ APT::Update::Error-Mode "any";
 EOF
 export APT_CONFIG="$work/apt.conf"
 apt-get update >&2
+'''
+
+SCRIPT=APT_SETUP+r'''
 cd /tmp/appsec-input
 case "$mode" in
  source) apt-get source --download-only --only-source "$@" ;;

@@ -15,7 +15,7 @@ docker build --platform linux/amd64 -t appsec-ci-expat-builder - <<'DOCKER'
 FROM debian:12-slim
 RUN set -eux; sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources; \
     apt-get update; apt-get install -y --no-install-recommends ca-certificates python3 dpkg-dev gpgv gnupg debian-keyring git xz-utils build-essential debhelper fakeroot binutils; \
-    apt-get build-dep -y expat; rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/*
 DOCKER
 builder=$(docker image inspect --format '{{.Id}}' appsec-ci-expat-builder)
 docker run --rm --pull=never --name appsec-ci-expat-acquire \
@@ -57,7 +57,7 @@ PY
 scanner=$(docker image inspect --format '{{.Id}}' aquasec/trivy:latest)
 python3 "$repo/scripts/source-lab-run.py" --allow-lab-run \
   --target-contract "$fixture/contract.json" --cve CVE-2024-45490 \
-  --builder-image "$builder" --inspector-image "$builder" --scanner "$scanner" \
+  --builder-base "$builder" --builder-mirror debian --inspector-image "$builder" --scanner "$scanner" \
   --db-cache "$APPSEC_CI_DB_CACHE" --reader "$APPSEC_CI_DB_READER" \
   --prepared-original-dsc "$fixture/old/expat_2.5.0-1.dsc" --original-keyring "$fixture/old/keyring.gpg" \
   --original-fingerprint "$(cat "$fixture/old/fingerprint")" \
@@ -72,7 +72,13 @@ import json,sys,pathlib
 p=pathlib.Path(sys.argv[1]); r=json.loads((p/"run-summary.json").read_text())
 assert r["status"]=="lab_evidence_complete",r
 assert r["stages"]["acquisition"]=="operator_prepared_inputs"
-assert r["stages"]["patch_discovery"]==r["stages"]["source_workflow"]=="completed"
+assert r["stages"]["patch_discovery"]==r["stages"]["builder_preparation"]==r["stages"]["source_workflow"]=="completed"
+builder=json.loads((p/"builder-preparation.json").read_text())
+assert builder["status"]=="builder_prepared" and builder["offline_build_dependency_check"]
+assert builder["mirror"]=="debian" and builder["apt_authenticated_dependencies"]
+assert not builder["source_packaging_code_executed"] and builder["verified_fix_count"] is None
+assert builder["builder_image_id"]==r["builder_image_id"] and builder["builder_tag"]==r["builder_tag"]
+print("PASS exact DSC automatic builder",builder["builder_image_id"],len(builder["installed_packages"]),"installed packages")
 assert r["verified_fix_count"] is None and not r["publication_authorized"]
 print("PASS unified source lab run",json.dumps(r))
 PY
