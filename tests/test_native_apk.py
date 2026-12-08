@@ -2,6 +2,7 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import patch
 from appsecctl import native_apk as apk
@@ -120,3 +121,38 @@ class NativeAPKTests(unittest.TestCase):
                 with patch.object(apk.apt,"run",return_value=json.dumps([row])):
                     with self.assertRaisesRegex(RuntimeError,"APK_IMAGE_CONFIG_UNSUPPORTED:"):
                         apk.inspect(image)
+
+    def test_observed_initial_index_404_only(self):
+        url="https://mirror.mobinhost.com/alpine"
+        raw=("APK_STAGE: update signed index\n"
+             "WARNING: updating and opening "+url+"/v3.24/main/x86_64/APKINDEX.tar.gz: HTTP 404: Not Found\n"
+             "1 unavailable, 0 stale; 45 distinct packages available\n")
+        def error(stderr,stdout=""):
+            return subprocess.CalledProcessError(1,["docker","start"],output=stdout,stderr=stderr)
+        self.assertTrue(apk.missing_signed_index(error(raw),url,"3.24"))
+        for invalid in (raw+"ERROR: UNTRUSTED signature\n",
+                        raw.replace("HTTP 404: Not Found","HTTP 403: Forbidden"),
+                        raw.replace("HTTP 404: Not Found","TLS certificate error"),
+                        raw.replace("update signed index","fetch exact archive"),
+                        raw.replace("APKINDEX.tar.gz","busybox-1.37.0-r32.apk"),
+                        raw.replace("0 stale","1 stale")):
+            self.assertFalse(apk.missing_signed_index(error(invalid),url,"3.24"))
+        self.assertFalse(apk.missing_signed_index(error(raw,"@@COMPLETE\n"),url,"3.24"))
+        self.assertFalse(apk.missing_signed_index(error(raw),url,"3.23"))
+
+    def test_stage_translates_exact_404_and_cleans_container(self):
+        url="https://mirror.mobinhost.com/alpine"
+        raw=("APK_STAGE: update signed index\n"
+             "WARNING: updating and opening "+url+"/v3.24/main/x86_64/APKINDEX.tar.gz: HTTP 404: Not Found\n"
+             "1 unavailable, 0 stale; 45 distinct packages available\n")
+        exc=subprocess.CalledProcessError(1,["docker","start"],output="",stderr=raw)
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.dict("os.environ",{"APPSEC_PACKAGE_REGION":"iran"}), \
+             patch.object(apk.apt,"package_network",return_value="appsec-mtu-test"), \
+             patch.object(apk.apt,"run",side_effect=["container","",exc]), \
+             patch.object(apk.subprocess,"run") as cleanup:
+            with self.assertRaises(apk.apt.package_mirrors.SignedIndexUnavailable):
+                apk.stage("sha256:"+"a"*64,{"test.rsa.pub":b"test"},Path(tmp),
+                          self.inventory()["packages"],"3.24",repository=url,targets=["busybox"])
+            cleanup.assert_called_once()
+            self.assertEqual(cleanup.call_args.args[0][:3],["docker","rm","-fv"])

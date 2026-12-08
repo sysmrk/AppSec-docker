@@ -95,11 +95,18 @@ def transport_error(exc):
            "temporary failure resolving","could not resolve","network is unreachable",
            "could not connect","couldn't connect","operation timed out"))
 
+class SignedIndexUnavailable(RuntimeError):
+    """A backend positively identified missing initial signed index, not invalid trust."""
+
+
 def try_ordered(catalog,operation):
     attempts=[]
     for name,endpoints in catalog.items():
         try:
             result=operation(name,endpoints)
+        except SignedIndexUnavailable:
+            attempts.append({"mirror":name,"status":"signed_index_unavailable"})
+            continue
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as exc:
             if not transport_error(exc):
                 raise

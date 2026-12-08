@@ -36,3 +36,23 @@ class PackageMirrorTests(unittest.TestCase):
             exc=subprocess.CalledProcessError(100,["docker"],stderr=message)
             with self.assertRaises(subprocess.CalledProcessError):
                 m.try_ordered(m.DEBIAN_IRAN,lambda *_: (_ for _ in ()).throw(exc))
+
+    def test_explicit_signed_index_absence_falls_back_in_domestic_order(self):
+        with patch.dict("os.environ",{"APPSEC_PACKAGE_REGION":"iran"}):
+            calls=[]
+            def execute(name,url):
+                calls.append(name)
+                if name=="mobinhost":
+                    raise m.SignedIndexUnavailable("missing index")
+                return {"busybox":{"before":"1","after":"2"}}
+            result,provider,url,attempts=m.try_ordered(m.alpine(),execute)
+            self.assertEqual(calls,["mobinhost","iut"])
+            self.assertEqual(provider,"iut")
+            self.assertEqual(attempts,[{"mirror":"mobinhost","status":"signed_index_unavailable"},
+                                       {"mirror":"iut","status":"repository_checked"}])
+            self.assertEqual(result["busybox"]["after"],"2")
+            # An ordinary HTTP 404 is still fatal unless the APK adapter
+            # positively identifies the exact initial signed index absence.
+            with self.assertRaises(subprocess.CalledProcessError):
+                m.try_ordered(m.alpine(),lambda *_: (_ for _ in ()).throw(
+                    subprocess.CalledProcessError(1,["docker"],stderr="404 Not Found")))

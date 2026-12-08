@@ -216,6 +216,21 @@ apk --keys-dir /tmp/appsec-apk-keys verify /tmp/appsec-apk-output/x86_64/*.apk >
 test "$(du -sk /tmp/appsec-apk-output | cut -f1)" -le 524288
 '''
 
+def missing_signed_index(exc,repository,release):
+    """Only the observed APK v3 initial index HTTP 404 is eligible.
+
+    Never interpret a later fetch, signature, TLS or solver failure as
+    mirror absence. Unexpected/mixed diagnostics remain fail-closed.
+    """
+    if not isinstance(exc,subprocess.CalledProcessError) or exc.stdout:
+        return False
+    url=repository+"/v"+release+"/main/x86_64/APKINDEX.tar.gz"
+    lines=[line.strip() for line in str(exc.stderr or "").splitlines() if line.strip()]
+    return (len(lines)==3 and lines[0]=="APK_STAGE: update signed index"
+            and lines[1]=="WARNING: updating and opening "+url+": HTTP 404: Not Found"
+            and re.fullmatch(r"1 unavailable, 0 stale; [0-9]+ distinct packages available",lines[2]) is not None)
+
+
 def stage(image,keys,dest,rows,release=RELEASE,*,repository=None,targets=None):
     if targets is not None and (not targets or any(not NAME.fullmatch(n) or n not in rows for n in targets)):
         raise ValueError("Invalid Alpine package roots")
@@ -235,6 +250,9 @@ def stage(image,keys,dest,rows,release=RELEASE,*,repository=None,targets=None):
             try:
                 output=apt.run(["docker","start","-a",name],420)
             except subprocess.CalledProcessError as exc:
+                if missing_signed_index(exc,repository,release):
+                    raise apt.package_mirrors.SignedIndexUnavailable(
+                        "Approved Alpine mirror has no signed index for the requested release and architecture") from exc
                 if apt.package_mirrors.transport_error(exc):
                     raise
                 # CI prints the bounded diagnostic; worker safe_message sanitizes it.
