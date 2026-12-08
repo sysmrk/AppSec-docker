@@ -237,6 +237,58 @@ assert r["final_counts"]["total"]==r["final_counts"]["HIGH"]+r["final_counts"]["
 print("PASS complete offline source remediation lab with real paired Trivy scans")
 PY
 fi
+# Mixed binary versions: same source, independently versioned baseline.
+# This synthetic test checks a binNMU-like version and the complete
+# source/installation workflow; it is not a real util-linux build.
+if test -n "${APPSEC_CI_SCANNER:-}"; then
+  mkdir "$work/mixed-baseline" "$work/mixed-target"
+  cp "$work/baseline/lab_1.0-1_all.deb" "$work/mixed-baseline/"
+  sed -i 's/^Version: 1.0-1$/Version: 1.0-1+b1/;s/^Source: lab$/Source: lab (1.0-1)/' "$work/original-lab-common/DEBIAN/control"
+  dpkg-deb --build "$work/original-lab-common" "$work/mixed-baseline/lab-common_1.0-1+b1_all.deb"
+  cp "$work/mixed-baseline/"*.deb "$work/mixed-target/"
+  cp "$work/target-build/Dockerfile" "$work/mixed-target/"
+  docker build --network none -t appsec-ci-source-mixed-target "$work/mixed-target"
+  mixed=$(docker image inspect --format '{{.Id}}' appsec-ci-source-mixed-target)
+  python3 - "$work" "$mixed" <<'PY'
+import hashlib,json,pathlib,subprocess,sys
+root=pathlib.Path(sys.argv[1])
+c=json.loads((root/"contract.json").read_text())
+c["schema"]="appsec.source-build-target/v2"
+c["target_image_id"]=sys.argv[2]
+versions={"lab":"1.0-1","lab-common":"1.0-1+b1"}
+for r in c["required_binaries"]:
+    r["binary_version"]=versions[r["package"]]
+(root/"mixed-contract.json").write_text(json.dumps(c))
+rows=[]
+for p in sorted((root/"mixed-baseline").glob("*.deb")):
+    name=subprocess.check_output(["dpkg-deb","-f",str(p),"Package"],text=True).strip()
+    rows.append({"package":name,"architecture":"all","version":versions[name],"file":p.name,
+                 "sha256":hashlib.sha256(p.read_bytes()).hexdigest()})
+(root/"mixed-baseline"/"baseline.json").write_text(json.dumps({"target_contract":c,"binaries":rows}))
+PY
+  python3 "$root/scripts/source-workflow.py" --allow-lab-workflow \
+    --builder-image "$image" --inspector-image "$image" --scanner "$APPSEC_CI_SCANNER" \
+    --db-cache "$APPSEC_CI_DB_CACHE" --reader "$APPSEC_CI_DB_READER" \
+    --dsc "$work/bundle/lab_1.0-1.dsc" --keyring "$work/keyring.gpg" --fingerprint "$fingerprint" \
+    --patches "$work/patches" --baseline "$work/mixed-baseline" --target-contract "$work/mixed-contract.json" \
+    --probes "$work/probes.json" --output "$work/mixed-workflow" > "$work/mixed-summary.json" || {
+      cat "$work/mixed-summary.json"
+      exit 1
+    }
+  python3 - "$work/mixed-workflow" <<'PY'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1])
+r=json.loads((p/"workflow-summary.json").read_text())
+assert r["status"]=="lab_evidence_complete",r
+receipt=json.loads((p/"candidate-receipt.json").read_text())
+assert receipt["inventory"]["upgraded_count"]==2
+assert receipt["inventory"]["added_count"]==receipt["inventory"]["removed_count"]==0
+assert {x["package"]:x["before"] for x in receipt["inventory"]["upgrades"]}=={"lab":"1.0-1","lab-common":"1.0-1+b1"}
+assert all(x["after"]=="1.0-1+zzappsec1" for x in receipt["inventory"]["upgrades"])
+assert r["verified_fix_count"] is None and not r["publication_authorized"]
+print("PASS mixed binary version complete source workflow",json.dumps(receipt["inventory"]))
+PY
+fi
 # A real reverse dependency with an exact old-version pin must block APT.
 sed -i 's/>= 1.0-1/= 1.0-1/' "$work/consumer/DEBIAN/control"
 dpkg-deb --build "$work/consumer" "$work/target-build/lab-consumer.deb"
