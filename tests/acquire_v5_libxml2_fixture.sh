@@ -27,10 +27,18 @@ for side in old fixed; do
   if test "$side" = fixed; then version=2.9.14+dfsg-1.3~deb12u4; fi
   dsc="$root/$side/libxml2_$version.dsc"
   home=$(mktemp -d)
-  gpgv --homedir "$home" --keyring /usr/share/keyrings/debian-keyring.gpg --status-fd 1 "$dsc" > "$root/$side/signature.status"
+  # Security uploads may be signed by Debian Maintainers or official
+  # role keys rather than the Debian Developer keyring.
+  # Use only locally installed Debian keyring packages; no keyserver lookup.
+  keyrings=()
+  for keyring in /usr/share/keyrings/debian-keyring.gpg /usr/share/keyrings/debian-maintainers.gpg /usr/share/keyrings/debian-role-keys.gpg; do
+    if test -f "$keyring"; then keyrings+=(--keyring "$keyring"); fi
+  done
+  test "${#keyrings[@]}" -gt 0
+  gpgv --homedir "$home" "${keyrings[@]}" --status-fd 1 "$dsc" > "$root/$side/signature.status"
   fingerprint=$(awk '$1=="[GNUPG:]" && $2=="VALIDSIG" {print $3}' "$root/$side/signature.status")
   [[ "$fingerprint" =~ ^[A-F0-9]{40}$ ]]
-  gpg --batch --homedir "$home" --no-default-keyring --keyring /usr/share/keyrings/debian-keyring.gpg \
+  gpg --batch --homedir "$home" --no-default-keyring "${keyrings[@]}" \
     --export "$fingerprint" > "$root/$side/keyring.gpg"
   test -s "$root/$side/keyring.gpg"
   printf '%s\n' "$fingerprint" > "$root/$side/fingerprint"
