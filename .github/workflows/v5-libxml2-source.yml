@@ -1,0 +1,40 @@
+name: V5 historical libxml2 source remediation
+on:
+  push:
+    branches: [develop/v5-native-remediation]
+    paths:
+      - 'scripts/source-*.py'
+      - 'scripts/verify-source-bundle.py'
+      - 'runner/appsecctl/source_installed_elf.py'
+      - 'runner/appsecctl/source_advisory_evidence.py'
+      - 'tests/acquire_v5_libxml2_fixture.sh'
+      - 'tests/integration_v5_libxml2_source.sh'
+      - '.github/workflows/v5-libxml2-source.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.x'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare scanner and direct DB reader
+        run: |
+          python -m pip install -r runner/requirements.txt
+          (cd tools/trivy-db-query && go build -mod=readonly -o "$RUNNER_TEMP/appsec-db-query" .)
+          docker pull aquasec/trivy:latest
+          mkdir -p "$RUNNER_TEMP/libxml2-db"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$RUNNER_TEMP/libxml2-db:/cache" aquasec/trivy:latest image --cache-dir /cache --no-progress --download-db-only
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$RUNNER_TEMP/libxml2-db:/cache" aquasec/trivy:latest image --cache-dir /cache --no-progress --download-java-db-only
+          echo "APPSEC_CI_DB_CACHE=$RUNNER_TEMP/libxml2-db" >> "$GITHUB_ENV"
+          echo "APPSEC_CI_DB_READER=$RUNNER_TEMP/appsec-db-query" >> "$GITHUB_ENV"
+      - name: Build real source and compare historical CVE
+        run: bash tests/integration_v5_libxml2_source.sh
