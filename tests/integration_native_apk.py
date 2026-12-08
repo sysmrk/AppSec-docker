@@ -18,7 +18,7 @@ def main():
     # by postgres, Python, Redis and other official Alpine-based images.
     fixture="appsec-ci-apk-virtual:"+uuid4().hex
     subprocess.run(["docker","build","--network=none","--pull=false","-t",fixture,"-"],
-        input=("FROM "+base+"\nRUN apk --no-network add --virtual .appsec-rundeps busybox\n").encode(),check=True,timeout=180)
+        input=("FROM "+base+"\nRUN apk --no-network add --virtual .appsec-rundeps busybox && mkdir -p /var/lib/appsec-ci/data && echo sentinel > /var/lib/appsec-ci/data/sentinel\nVOLUME [\"/var/lib/appsec-ci/data\"]\n").encode(),check=True,timeout=180)
     image=scan_evidence.local_image_id(fixture)
     before=apk.inventory(image,release)
     assert before["packages"][".appsec-rundeps"]["virtual"]
@@ -48,6 +48,10 @@ def main():
             apk.validate_after(before,apk.inventory(candidate["candidate_image_id"],release),plan["updates"])
             assert plan["signed_index_sha256"]
             assert not candidate["publication_authorized"]
+            assert apk.inspect(candidate["candidate_image_id"])["Config"]["Volumes"]==apk.inspect(image)["Config"]["Volumes"]
+            subprocess.run(["docker","run","--rm","--pull=never","--network=none",
+                "--entrypoint","/bin/sh",candidate["candidate_image_id"],"-ec",
+                "test \"$(cat /var/lib/appsec-ci/data/sentinel)\" = sentinel"],check=True,timeout=60)
             subprocess.run(["docker","run","--rm","--pull=never","--network=none",candidate["candidate_image_id"],"/bin/sh","-ec","apk --version && busybox true"],check=True,timeout=60)
             print("Real signed APK download and offline upgrade passed:",len(plan["updates"]))
             backport_trial.cleanup(candidate)
@@ -67,7 +71,7 @@ def main():
 
     finally:
         backport_trial.cleanup(candidate)
-        subprocess.run(["docker","rm","-f",container],check=False,timeout=30)
+        subprocess.run(["docker","rm","-fv",container],check=False,timeout=30)
         subprocess.run(["docker","image","rm",fixture],check=False,timeout=30)
 
 if __name__=="__main__":

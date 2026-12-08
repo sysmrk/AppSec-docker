@@ -106,3 +106,17 @@ class NativeAPKTests(unittest.TestCase):
             apk.parse_inventory(raw.replace("noarch","x86_64")+suffix)
         with self.assertRaises(ValueError):
             apk.validate_after(inv,{**inv,"packages":{}},{})
+
+    def test_data_volume_support_is_narrow_and_opt_in(self):
+        image="sha256:"+"a"*64
+        row={"Id":image,"Os":"linux","Architecture":"amd64",
+             "Config":{"Volumes":{"/var/lib/postgresql/data":{}}}}
+        with patch.object(apk.apt,"run",return_value=json.dumps([row])):
+            with self.assertRaises(ValueError):
+                apk.apt.inspect(image)
+            self.assertEqual(apk.inspect(image),row)
+            for path in ("/etc","/lib/apk","/usr","/tmp","/var/lib","/"):
+                row["Config"]["Volumes"]={path:{}}
+                with patch.object(apk.apt,"run",return_value=json.dumps([row])):
+                    with self.assertRaisesRegex(RuntimeError,"APK_IMAGE_CONFIG_UNSUPPORTED:"):
+                        apk.inspect(image)

@@ -10,6 +10,7 @@ import subprocess
 from typing import Any
 
 _CATALOG = [
+    ("APK_IMAGE_CONFIG_UNSUPPORTED", r"^APK_IMAGE_CONFIG_UNSUPPORTED:", "Alpine image platform or volume configuration unsupported", "Inspect immutable local image identity and declared VOLUME paths. Only explicitly reviewed application data volumes are supported.", False),
     ("APK_KEY_POLICY_MISSING", r"^APK_KEY_POLICY_MISSING:", "Alpine signing key policy missing", "Provision the independently verified release-specific Alpine key manifest and keys under vendor-snapshots. Do not use untrusted target keys or bypass signature checks.", False),
     ("APK_KEY_POLICY_INVALID", r"^APK_KEY_POLICY_INVALID:", "Alpine signing key policy invalid", "Check manifest schema, release, file permissions and pinned key SHA256 digests.", False),
     ("APK_INVENTORY_INVALID", r"^APK_INVENTORY_INVALID:", "Alpine native inventory verification failed", "Check the original image identity, APK major version, architecture and installed package database.", False),

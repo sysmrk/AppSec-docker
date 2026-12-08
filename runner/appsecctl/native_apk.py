@@ -246,7 +246,9 @@ def stage(image,keys,dest,rows,release=RELEASE,*,repository=None,targets=None):
                 apt.run(["docker","cp",name+":/tmp/appsec-apk-output/.",str(dest)],180)
             return updates
     finally:
-        subprocess.run(["docker","rm","-f",name],check=False,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        # Docker create allocates anonymous volumes for declared data paths.
+        # This is our unique disposable staging container, never a workload.
+        subprocess.run(["docker","rm","-fv",name],check=False,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 def verify_stage(dest,updates):
     arch=dest/"x86_64"
@@ -263,10 +265,21 @@ def validate_after(before,after,updates):
     if after["packages"]!=expected or any(before[k]!=after[k] for k in ("world_sha256","repositories_sha256")):
         raise ValueError("APK inventory or configuration differs from exact plan")
 
+# Explicit application-data paths only; never permit a VOLUME over the
+# APK database, keys, shell, installed binaries, or staging directories.
+# Add new application paths only after reviewing the runtime contract.
+DATA_VOLUMES=("/var/lib/postgresql/data","/var/lib/postgresql","/var/lib/mysql",
+              "/data","/var/lib/redis","/var/lib/appsec-ci/data")
+
+def inspect(image):
+    with checked_stage("APK_IMAGE_CONFIG_UNSUPPORTED",
+                       "Local image identity, platform or declared volume is outside the approved Alpine data-volume scope"):
+        return apt.inspect(image,allowed_volume_paths=DATA_VOLUMES)
+
 def build(image,report,root=ROOT):
     if not supports(report) or not audit.verified({"status":"success","raw_report":report}) or report["_appsec"]["image_id"]!=image:
         raise ValueError("Verified supported Alpine report required")
-    base=apt.inspect(image)
+    base=inspect(image)
     if base["Config"].get("User") not in ("","root","0","0:0",None):
         raise ValueError("Root-default Alpine images only")
     release=release_for(report)
@@ -326,7 +339,7 @@ def build(image,report,root=ROOT):
             job_watch.emit("apk_build")
             apt.run(["docker","buildx","build","--builder","default","--progress","plain","--load","--pull=false","--network=none","--no-cache","--build-arg","BASE_IMAGE="+tag,"-t",output,tmp],1800,capture=False)
         iid=apt.run(["docker","image","inspect","--format","{{.Id}}",output]).strip()
-        after=apt.inspect(iid)
+        after=inspect(iid)
         layers=base["RootFS"]["Layers"]
         if iid==image or after["RootFS"]["Layers"][:len(layers)]!=layers or any(base["Config"].get(k)!=after["Config"].get(k) for k in native_apt.CONFIG_KEYS):
             raise ValueError("APK candidate lineage or runtime configuration changed")

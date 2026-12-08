@@ -72,13 +72,14 @@ def run(args, timeout=180, *, capture=True):
             raise
 
 
-def inspect(image):
+def inspect(image, *, allowed_volume_paths=()):
     if not ID.fullmatch(image):
         raise ValueError("Use immutable local image config ID (sha256:...)")
     row, = json.loads(run(["docker","image","inspect",image]))
     if row["Id"] != image or row["Os"] != "linux" or row["Architecture"] != "amd64":
         raise ValueError("Only exact local linux/amd64 images are supported")
-    if row.get("Config",{}).get("Volumes"):
+    volumes=row.get("Config",{}).get("Volumes")
+    if volumes and (not isinstance(volumes,dict) or not set(volumes).issubset(allowed_volume_paths)):
         raise ValueError("Images declaring volumes are not supported in this lab")
     return row
 
