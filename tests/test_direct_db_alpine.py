@@ -61,3 +61,19 @@ class AlpineDBTests(unittest.TestCase):
         data["records"][0]["bucket"]="Ubuntu 24.04"
         with self.assertRaises(ValueError):
             r.assess(a,b,data,HASH)
+
+    def test_virtual_groups_reconcile_without_fabricating_origin(self):
+        a=scan("b","3.0.1-r2")
+        target=a["Results"][0]
+        target["Packages"].append({"Name":".python-rundeps","Version":"20261208.123456",
+                                   "Arch":"noarch","SrcVersion":"20261208.123456"})
+        output=("libssl3\t3.0.1-r2\topenssl\tx86_64\t0\n"
+                ".python-rundeps\t20261208.123456\t\tnoarch\t1\n"
+                "@@REPOSITORIES\nhttps://dl-cdn.alpinelinux.org/alpine/v3.23/main\n")
+        with patch.object(apk.apt,"container",return_value=output):
+            self.assertEqual(r.verify_inventory(a)["package_identities"],2)
+        self.assertEqual(r.lookup_packages(a,a),["openssl"])
+        self.assertIsNone(r.identity(apk.package_index(target),".python-rundeps",family="alpine"))
+        with patch.object(apk.apt,"container",return_value=output.replace("noarch\t1","noarch\t0")):
+            with self.assertRaises(ValueError):
+                r.verify_inventory(a)

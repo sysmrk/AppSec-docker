@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from . import alpine_discovery as discovery, approved_binaries as ab
 from . import apt_optimization as apt, backport_trial, independent_scan, job_watch
-from . import native_apt, remediation_audit as audit, severity_scope
+from . import native_apt, remediation_audit as audit, severity_scope, alpine_db_identity
 from .workflow_control import StopRequested
 
 RELEASE="3.22"
@@ -82,8 +82,8 @@ export LC_ALL=C
 test "$(cut -d. -f1,2 /etc/alpine-release)" = "$1"
 test "$(apk --print-arch)" = x86_64
 apk --version | grep -Eq "(^| )$2\\.[0-9]"
-awk -F: '/^P:/{p=substr($0,3)} /^V:/{v=substr($0,3)} /^A:/{a=substr($0,3)}
-  /^$/{if(p!=""){print p "\t" v "\t" a};p=v=a=""} END{if(p!=""){print p "\t" v "\t" a}}' /lib/apk/db/installed
+awk -F: '/^P:/{p=substr($0,3)} /^V:/{v=substr($0,3)} /^A:/{a=substr($0,3)} /^o:/{o=substr($0,3)} /^T:/{virtual=(substr($0,3)=="virtual meta package")}
+  /^$/{if(p!=""){print p "\t" v "\t" a "\t" o "\t" (virtual?1:0)};p=v=a=o="";virtual=0} END{if(p!=""){print p "\t" v "\t" a "\t" o "\t" (virtual?1:0)}}' /lib/apk/db/installed
 printf '@@WORLD\t'; sha256sum /etc/apk/world | cut -d' ' -f1
 printf '@@REPOSITORIES\t'; sha256sum /etc/apk/repositories | cut -d' ' -f1
 ''',[release,SUPPORTED[release][0]])
@@ -98,11 +98,16 @@ def parse_inventory(output):
             if parts[0] in state or not ab.DIGEST.fullmatch(parts[1]):
                 raise ValueError("Ambiguous APK config evidence")
             state[parts[0]]=parts[1]
-        elif len(parts)==3:
-            name,version,arch=parts
-            if name in rows or not NAME.fullmatch(name) or not VERSION.fullmatch(version) or arch not in ("x86_64","noarch"):
+        elif len(parts) in (3,5):
+            name,version,arch=parts[:3]
+            virtual=(len(parts)==5 and parts[3]=="" and parts[4]=="1"
+                     and alpine_db_identity.virtual_name(name) and arch=="noarch")
+            if (name in rows or not (NAME.fullmatch(name) or virtual)
+                    or not VERSION.fullmatch(version) or arch not in ("x86_64","noarch")):
                 raise ValueError("Invalid APK package inventory")
             rows[name]={"version":version,"architecture":arch}
+            if virtual:
+                rows[name]["virtual"]=True
         else:
             raise ValueError("Unexpected APK inventory")
     if not rows or len(rows)>2000 or len(state)!=2:

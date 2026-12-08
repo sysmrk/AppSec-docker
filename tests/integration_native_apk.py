@@ -14,8 +14,14 @@ def main():
     assert release in apk.SUPPORTED
     base="alpine:"+release+".0"
     subprocess.run(["docker","pull","--platform","linux/amd64",base],check=True,timeout=180)
-    image=scan_evidence.local_image_id(base)
+    # Real locally generated virtual runtime dependency group, as used
+    # by postgres, Python, Redis and other official Alpine-based images.
+    fixture="appsec-ci-apk-virtual:"+uuid4().hex
+    subprocess.run(["docker","build","--network=none","--pull=false","-t",fixture,"-"],
+        input=("FROM "+base+"\nRUN apk --no-network add --virtual .appsec-rundeps busybox\n").encode(),check=True,timeout=180)
+    image=scan_evidence.local_image_id(fixture)
     before=apk.inventory(image,release)
+    assert before["packages"][".appsec-rundeps"]["virtual"]
     candidate=None
     container="appsec-ci-apk-keys-"+uuid4().hex
     try:
@@ -62,6 +68,7 @@ def main():
     finally:
         backport_trial.cleanup(candidate)
         subprocess.run(["docker","rm","-f",container],check=False,timeout=30)
+        subprocess.run(["docker","image","rm",fixture],check=False,timeout=30)
 
 if __name__=="__main__":
     main()

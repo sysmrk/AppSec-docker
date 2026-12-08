@@ -93,3 +93,16 @@ class NativeAPKTests(unittest.TestCase):
         message=safe_message(caught.exception,"patch_build")
         self.assertTrue(message.startswith("APK_INVENTORY_INVALID:"))
         self.assertNotIn("DO_NOT_EXPOSE",message)
+
+    def test_virtual_dependency_group_is_preserved_not_upgraded(self):
+        raw=".postgresql-rundeps\t20261208.123456\tnoarch\t\t1\n"
+        suffix="@@WORLD\t"+"a"*64+"\n@@REPOSITORIES\t"+"b"*64+"\n"
+        inv=apk.parse_inventory(raw+suffix)
+        self.assertTrue(inv["packages"][".postgresql-rundeps"]["virtual"])
+        apk.validate_after(inv,inv,{})
+        with self.assertRaises(ValueError):
+            apk.parse_inventory(raw.replace("\t\t1","\t\t0")+suffix)
+        with self.assertRaises(ValueError):
+            apk.parse_inventory(raw.replace("noarch","x86_64")+suffix)
+        with self.assertRaises(ValueError):
+            apk.validate_after(inv,{**inv,"packages":{}},{})
