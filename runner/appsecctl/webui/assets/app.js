@@ -7,7 +7,8 @@
   const state = { user: null, overview: null, view: "overview", result: null, selectedWorkflow: null, workflowState: null, patchEnabled: false };
   const selectedPipelines = new Set();
   let bulkBusy = false;
-  let guidedPage = 1, guidedRows = [], guidedRequest = 0;
+  let guidedPage = 1, guidedRows = [], guidedRequest = 0, guidedExpanded = false;
+  let overviewPage = 1, overviewExpanded = false, overviewRequest = 0;
   const date = (value) => value ? new Date(value).toLocaleString() : "—";
   const text = (value) => value == null || value === "" ? "—" : String(value);
   const node = (tag, css, value) => {
@@ -53,7 +54,8 @@
     stopWatch();
     state.user = null;
     selectedPipelines.clear();
-    guidedPage = 1; guidedRows = []; guidedRequest++;
+    guidedPage = 1; guidedRows = []; guidedRequest++; guidedExpanded = false;
+    overviewPage = 1; overviewExpanded = false; overviewRequest++;
     loginScreen.hidden = false; app.hidden = true;
   }
   function showApp(user) {
@@ -78,7 +80,8 @@
     else if (view === "settings") view = state.user?.role === "admin" ? "tools" : "profile";
     if (adminSettings.has(view) && state.user?.role !== "admin") view = "profile";
     if (view === "results" && state.view !== "results") reportReturnView = state.view;
-    if (state.view !== view) stopWatch();
+    const changedView=state.view!==view;
+    if (changedView) stopWatch();
     state.view = view;
     const inSettings = settingViews.has(view);
     $("settings-navigation").hidden = !inSettings || Boolean(state.user?.must_change_password);
@@ -106,7 +109,10 @@
     }).catch(e=>{$("integration-ai-status").textContent=e.message;});
     if(view==="registries"&&state.user?.role==="admin"){loadPackageMirrors().catch(e=>notification(e.message,true));loadExternalActivation().catch(e=>notification(e.message,true));}
     if (view === "health") refreshSystemHealth().catch(error => notification(error.message, true));
-    if (view === "guided") refreshGuided().catch(error => notification(error.message, true));
+    if (view === "guided" && changedView) {
+      refreshGuided().catch(error => notification(error.message, true));
+      if(state.selectedWorkflow)openGuided(state.selectedWorkflow,true);
+    }
     if (view === "projects" && state.user?.role === "admin") loadAdminData().catch(error => notification(error.message, true));
     if (view === "tools" && state.user?.role === "admin") loadToolUpdates().catch(error => notification(error.message, true));
     quiet();
@@ -208,7 +214,7 @@
           selectedPipelines.delete(id);deleted++;queued+=Number(result.local_tags_queued_for_removal||0);
         }catch(error){failed.push(id+": "+error.message);}
       }
-      state.selectedWorkflow = null; state.workflowState = null;
+      stopWatch();state.selectedWorkflow = null; state.workflowState = null;
       $("guided-detail").textContent = "Select a workflow to see progress, results and approval controls.";
       await refreshGuided();
       await refreshOverview();
@@ -217,17 +223,44 @@
     }catch(error){notification("Deleted "+deleted+"; refresh failed: "+error.message,true);}
     finally{bulkBusy=false;updateBulkControls(); await refreshGuided().catch(error=>notification(error.message,true));}
   });
-  async function refreshOverview() {
+  function visibleHistory(history,expanded) {
+    return history.items.slice(0,history.page===1&&!expanded?5:10);
+  }
+  function renderHistoryPager(pager,history,expanded,onPage,onExpand) {
+    clear(pager);
+    const shown=visibleHistory(history,expanded).length;
+    const first=shown?(history.page-1)*10+1:0;
+    const last=shown?first+shown-1:0;
+    const range=node("span","history-range",first+"–"+last+" of "+history.total+" workflows");
+    pager.appendChild(range);
+    const controls=node("div","history-page-buttons");
+    if(history.page===1&&history.items.length>5){
+      const more=button(expanded?"Show less":"More · show up to 10",()=>onExpand(!expanded));
+      more.className="outline small";more.disabled=bulkBusy;controls.appendChild(more);
+    }
+    if(history.total_pages>1&&(expanded||history.page>1)){
+      const prev=button("Previous",()=>onPage(history.page-1));prev.className="outline small";
+      prev.disabled=bulkBusy||history.page===1;controls.appendChild(prev);
+      controls.appendChild(node("span","small-text muted","Page "+history.page+" / "+history.total_pages));
+      const next=button("Next",()=>onPage(history.page+1));next.className="outline small";
+      next.disabled=bulkBusy||history.page===history.total_pages;controls.appendChild(next);
+    }
+    pager.appendChild(controls);
+  }
+  async function refreshOverview(page=overviewPage) {
+    const token=++overviewRequest;
     const [data, history] = await Promise.all([
-      request("/api/ui/overview"), request("/api/ui/image-workflows?limit=10&page=1")
+      request("/api/ui/overview"), request("/api/ui/image-workflows?limit=10&page="+encodeURIComponent(page))
     ]);
+    if(token!==overviewRequest||!state.user)return;
+    overviewPage=history.page;
     state.overview = data;
     for (const [id, key] of [["stat-total", "total"], ["stat-passed", "passed"], ["stat-policy", "policy_failed"], ["stat-failed", "failed"]]) {
       $(id).textContent = text(data.summary[key] ?? 0);
     }
     const pipelines = $("pipelines-body"); clear(pipelines);
     if (!history.items.length) empty(pipelines, "No image workflows yet. Start your first real scan.", 6);
-    history.items.forEach(w => {
+    visibleHistory(history,overviewExpanded).forEach(w => {
       const r = node("tr");
       cell(r, w.requested_image, "wide-text");
       cell(r, "").appendChild(statusPill(w.state));
@@ -236,6 +269,9 @@
       appendWorkflowAction(cell(r, ""), w);
       pipelines.appendChild(r);
     });
+    renderHistoryPager($("overview-pagination"),history,overviewExpanded,
+      page=>refreshOverview(page).catch(e=>notification(e.message,true)),
+      expanded=>{overviewExpanded=expanded;refreshOverview(1).catch(e=>notification(e.message,true));});
     const security = $("security-body"); clear(security);
     if (!data.security_jobs.length) empty(security, "No repository security scans recorded.", 5);
     data.security_jobs.forEach(j => {
@@ -619,16 +655,17 @@
 
   async function refreshGuided(page = guidedPage) {
     const token = ++guidedRequest;
-    const history = await request("/api/ui/image-workflows?limit=20&page=" + encodeURIComponent(page));
+    const history = await request("/api/ui/image-workflows?limit=10&page=" + encodeURIComponent(page));
     if (token !== guidedRequest) return;
     if (guidedPage !== history.page) selectedPipelines.clear();
     guidedPage = history.page;
-    guidedRows = history.items;
+    guidedRows = visibleHistory(history,guidedExpanded);
     const body = $("guided-list");
     clear(body);
-    if (!guidedRows.length) empty(body, "No image workflows. Create one from New manual scan.", 6);
+    if (!guidedRows.length) empty(body, "No image workflows. Create one from New manual scan.", 7);
     guidedRows.forEach(w => {
-      const row = node("tr");
+      const row = node("tr",w.kind==="manual"&&String(w.id)===String(state.selectedWorkflow)?"workflow-selected":"");
+      if(w.kind==="manual"&&String(w.id)===String(state.selectedWorkflow))row.setAttribute("aria-current","true");
       const choose = cell(row, "");
       const checkbox = node("input", "pipeline-checkbox");
       checkbox.type = "checkbox";
@@ -638,7 +675,7 @@
         const reason = w.bulk_disabled_reason || "Workflow is not ready for bulk actions.";
         checkbox.title = reason;
         choose.title = reason;
-        choose.appendChild(node("span", "small-text muted", " · " + reason));
+        checkbox.disabled=true;
       }
       checkbox.addEventListener("change", () => {
         if (checkbox.checked) selectedPipelines.add(checkbox.value);
@@ -646,35 +683,22 @@
         updateBulkControls();
       });
       choose.appendChild(checkbox);
-      cell(row, w.requested_image, "wide-text");
-      cell(row, "").appendChild(statusPill(w.state));
-      cell(row, w.policy_status || "Pending post-patch");
-      cell(row, date(w.created_at));
+      const imageCell=cell(row,"","workflow-image");
+      const imageLabel=node("strong","",w.requested_image);
+      imageCell.appendChild(imageLabel);
+      imageCell.appendChild(node("span","muted small-text",w.kind==="manual"?"Manual workflow":w.kind==="pipeline"?"Pipeline":"Queued job"));
+      const statusCell=cell(row,"");
+      const pill=statusPill(w.state);pill.textContent=String(w.state||"unknown").replaceAll("_"," ");
+      statusCell.appendChild(pill);
+      cell(row,w.critical_count,"workflow-critical");
+      cell(row,w.high_count,"workflow-high");
+      cell(row, date(w.created_at),"workflow-date");
       appendWorkflowAction(cell(row, ""), w);
       body.appendChild(row);
     });
-    const pager = $("guided-pagination"); clear(pager);
-    if (history.total_pages > 1) {
-      const go = n => refreshGuided(n).catch(error => notification(error.message, true));
-      const addPage = (label, number, disabled = false) => {
-        const b = button(label, () => go(number));
-        b.className = "outline small";
-        b.disabled = disabled || bulkBusy;
-        if (number === guidedPage && label === String(number)) b.setAttribute("aria-current", "page");
-        pager.appendChild(b);
-      };
-      addPage("Previous", guidedPage - 1, guidedPage === 1);
-      const pages = [...new Set([1, ...Array.from({length: 5}, (_, i) => guidedPage + i - 2), history.total_pages])]
-        .filter(n => n >= 1 && n <= history.total_pages).sort((a,b)=>a-b);
-      let last = 0;
-      for (const number of pages) {
-        if (last && number > last + 1) pager.appendChild(node("span", "muted", "…"));
-        addPage(String(number), number, number === guidedPage);
-        last = number;
-      }
-      addPage("Next", guidedPage + 1, guidedPage === history.total_pages);
-    }
-    pager.appendChild(node("span", "muted", history.total + " workflow(s) · Page " + guidedPage + " of " + history.total_pages));
+    renderHistoryPager($("guided-pagination"),history,guidedExpanded,
+      n=>refreshGuided(n).catch(error=>notification(error.message,true)),
+      expanded=>{guidedExpanded=expanded;refreshGuided(1).catch(error=>notification(error.message,true));});
     updateBulkControls();
   }
 
@@ -718,67 +742,142 @@
   function stopWatch() {
     if (watchSession) { clearTimeout(watchSession.timer); watchSession = null; }
   }
-  function attachWatch(root, path) {
-    let current = watchSession;
-    if (!current || current.path !== path) {
+  const watchGroups={
+    claimed:"Lifecycle",success:"Lifecycle",failed:"Errors",stopped:"Lifecycle",
+    pull:"Image",pull_ok:"Image",pull_failed:"Errors",layer_download:"Image",layer_extract:"Image",layer_cached:"Image",
+    db:"Database",db_stale:"Errors",db_fallback:"Errors",
+    scan:"Scan",sbom:"Scan",trivy_os:"Scan",trivy_vuln:"Scan",trivy_packages:"Scan",trivy_languages:"Scan",verified:"Scan",rescan:"Scan",
+    git:"Repository",gitleaks:"Repository",independent_scan:"Scan",independent_complete:"Scan",
+    apt_index:"Packages",apt_fetch:"Packages",apt_install:"Packages",apt_remove:"Packages",apt_upgrades:"Packages",apt_removals:"Packages",
+    apt_probe:"Packages",apt_inventory:"Packages",apt_simulate:"Packages",apt_download:"Packages",binary_discovery:"Packages",binary_candidates:"Packages",
+    fix_discovery:"Packages",fleet_plan:"Packages",fleet_no_updates:"Packages",rpm_plan:"Packages",ubuntu_plan:"Packages",apk_plan:"Packages",
+    fleet_build:"Build",rpm_build:"Build",ubuntu_build:"Build",apk_build:"Build",buildkit_step:"Build",backport_trial:"Build",external_trial:"Build",
+    trial_option:"Build",trial_reduction:"Build",trial_version_only:"Build",trial_rejected:"Errors",trial_retained:"Build",
+    tool_failed:"Errors",elapsed:"Tool",done:"Tool",publish:"Lifecycle"
+  };
+  const phaseEvents=new Set(["claimed","pull","db","scan","sbom","fix_discovery","fleet_plan","apt_probe","binary_discovery","apt_download","fleet_build","rpm_plan","rpm_build","ubuntu_plan","ubuntu_build","apk_plan","apk_build","backport_trial","external_trial","rescan","independent_scan","publish","git","gitleaks","success","failed","stopped"]);
+  const activeWatchStates=new Set(["queued","running","scanning","patch_queued","patch_running","publish_queued","publishing","optimizing","stopping"]);
+  function watchSeconds(n) {
+    if(!Number.isFinite(n)||n<0)return "—";
+    n=Math.floor(n);
+    return (n>=3600?Math.floor(n/3600)+"h ":"")+(n>=60?Math.floor(n%3600/60)+"m ":"")+n%60+"s";
+  }
+  function attachWatch(root,path) {
+    let current=watchSession;
+    if(!current||current.path!==path){
       stopWatch();
-      current = {path, cursor:0, lines:[], timer:null, busy:false, state:"Connecting", follow:true};
-      watchSession = current;
+      current={path,cursor:0,events:[],counts:{},latest:{},timer:null,busy:false,
+        state:null,connection:"Connecting",follow:true,filter:"All",query:"",lastSync:null,lastEvent:null,phase:null,elapsed:null};
+      watchSession=current;
     }
     const box=section(root,"Live execution watch");
-    const status=node("p","info-note",current.state);
-    const terminal=node("pre","job-terminal",current.lines.join("\n") || "Waiting for recorded worker events…");
-    terminal.tabIndex=0;
-    box.appendChild(status);
-    const controls=node("div","approval-actions");
-    const followButton=node("button","outline",current.follow?"Pause auto-scroll":"Resume auto-scroll");
-    followButton.type="button";followButton.addEventListener("click",()=>{
-      current.follow=!current.follow;
-      followButton.textContent=current.follow?"Pause auto-scroll":"Resume auto-scroll";
-      if(current.follow)terminal.scrollTop=terminal.scrollHeight;
-    });
-    const copyButton=node("button","outline","Copy watch log");copyButton.type="button";
+    box.classList.add("watch-panel");
+    const status=node("div","watch-status");
+    const connection=node("span","watch-connection",current.connection);
+    const stateLabel=node("span","pill","—");
+    status.append(connection,stateLabel);box.appendChild(status);
+    const metrics=node("div","watch-metrics");
+    const values={};
+    for(const [key,label] of [["phase","Latest stage event"],["elapsed","Tool elapsed"],["activity","Last event"],["sync","Last successful poll"],["findings","Last scan findings"],["packages","Last OS inventory"],["trials","Version trials observed"],["errors","Warning / failure events"]]){
+      const item=node("div","watch-metric");
+      item.appendChild(node("span","",label));values[key]=node("strong","","—");item.appendChild(values[key]);metrics.appendChild(item);
+    }
+    box.appendChild(metrics);
+    const counters=node("div","watch-counters");box.appendChild(counters);
+    const controls=node("div","watch-controls");
+    const category=document.createElement("select");category.setAttribute("aria-label","Filter watch event category");
+    for(const name of ["All","Lifecycle","Image","Database","Scan","Packages","Build","Repository","Tool","Errors","Other"]){
+      const option=node("option","",name);option.value=name;category.appendChild(option);
+    }
+    category.value=current.filter;
+    const search=document.createElement("input");search.type="search";search.placeholder="Search events";search.setAttribute("aria-label","Search recorded events");search.value=current.query;
+    const followButton=node("button","outline small",current.follow?"Pause auto-scroll":"Resume auto-scroll");followButton.type="button";
+    const copyButton=node("button","outline small","Copy all events");copyButton.type="button";
+    controls.append(category,search,followButton,copyButton);box.appendChild(controls);
+    const terminal=node("div","watch-events");terminal.tabIndex=0;terminal.setAttribute("aria-label","Recorded execution events");box.appendChild(terminal);
+    const count=node("p","hint");box.appendChild(count);
+    const note=node("p","hint","Recorded worker events only · active poll every 2s · last 1,000 events in this browser session. Counts are events, not unique packages or CVEs. No raw commands, secrets or fabricated completion percentage.");box.appendChild(note);
+    function render(){
+      const oldScroll=terminal.scrollTop;
+      const events=current.events.filter(e=>(current.filter==="All"||(watchGroups[e.event]||"Other")===current.filter)&&
+        (!current.query||String(e.detail).toLowerCase().includes(current.query.toLowerCase())));
+      clear(terminal);
+      if(!events.length)terminal.appendChild(node("p","watch-empty",current.events.length?"No events match your filters.":"Waiting for recorded worker events…"));
+      for(const e of events){
+        const group=watchGroups[e.event]||"Other";
+        const row=node("div","watch-event"+(group==="Errors"?" watch-event-error":""));
+        const time=node("time","",date(e.created_at));time.dateTime=e.created_at;
+        row.append(time,node("span","watch-category",group),node("span","watch-message",e.detail));terminal.appendChild(row);
+      }
+      terminal.scrollTop=current.follow?terminal.scrollHeight:oldScroll;
+      count.textContent="Showing "+events.length+" of "+current.events.length+" retained events";
+    }
+    function updateMetrics(){
+      connection.textContent=current.connection;
+      connection.dataset.connection=current.connection==="Connected"?"ok":current.connection==="Connecting"?"pending":"error";
+      stateLabel.textContent=String(current.state||"unknown").replaceAll("_"," ");
+      stateLabel.className="pill "+String(current.state||"").replace(/[^a-z_]/g,"");
+      values.phase.textContent=current.phase?.detail||"—";
+      values.elapsed.textContent=current.elapsed==null?"—":watchSeconds(current.elapsed)+" (reported)";
+      values.activity.textContent=current.lastEvent?date(current.lastEvent)+" · "+watchSeconds(Math.max(0,(Date.now()-Date.parse(current.lastEvent))/1000))+" ago":"—";
+      values.sync.textContent=current.lastSync?date(current.lastSync):"—";
+      values.findings.textContent=text(current.latest.verified);
+      values.packages.textContent=text(current.latest.trivy_packages);
+      values.trials.textContent=String(current.counts.trial_option||current.counts.backport_trial||0);
+      values.errors.textContent=String(current.errorCount||0);
+      clear(counters);
+      for(const [label,n] of [["Pull failures",current.counts.pull_failed],["APT fetch events",current.counts.apt_fetch],["APT install events",current.counts.apt_install],["Candidates discovered",current.latest.binary_candidates],["Last reported upgrade count",current.latest.apt_upgrades],["Reducing trials",current.counts.trial_reduction],["Version-only trials",current.counts.trial_version_only],["Rejected trials",current.counts.trial_rejected]]){
+        const item=node("span","watch-counter");item.append(node("strong","",n??"—"),node("span","",label));counters.appendChild(item);
+      }
+      if(current.optimization)stateLabel.textContent+=" · "+current.optimization.replaceAll("_"," ");
+    }
+    category.addEventListener("change",()=>{current.filter=category.value;render();});
+    search.addEventListener("input",()=>{current.query=search.value;render();});
+    followButton.addEventListener("click",()=>{current.follow=!current.follow;followButton.textContent=current.follow?"Pause auto-scroll":"Resume auto-scroll";if(current.follow)terminal.scrollTop=terminal.scrollHeight;});
     copyButton.addEventListener("click",async()=>{
-      try{await navigator.clipboard.writeText(current.lines.join("\n"));notification("Watch log copied");}
-      catch(e){notification("Clipboard unavailable; select and copy the terminal text.",true);}
+      try{await navigator.clipboard.writeText(current.events.map(e=>date(e.created_at)+"  "+e.detail).join("\n"));notification("Watch log copied");}
+      catch(e){notification("Clipboard unavailable; select and copy the event text.",true);}
     });
-    controls.appendChild(followButton);controls.appendChild(copyButton);box.appendChild(controls);
-    box.appendChild(terminal);
-    box.appendChild(node("p","hint","Actual worker/tool events, refreshed every 2 seconds. Raw secret-bearing output and shell input are intentionally unavailable."));
-    current.status=status;current.terminal=terminal;
-    terminal.scrollTop=terminal.scrollHeight;
-    async function poll() {
-      if (watchSession!==current || current.busy) return;
-      current.busy=true;
-      try {
-        const result=await request(path+"?after="+current.cursor);
-        if (watchSession!==current) return;
-        for (const e of result.events) current.lines.push(date(e.created_at)+"  "+e.detail);
-        current.lines=current.lines.slice(-1000);
-        current.cursor=result.next_cursor;
-        current.state="Workflow/job: "+result.state+(result.optimization_state?" · "+result.optimization_operation+": "+result.optimization_state:"")+" · connected";
-        const follow=current.terminal.scrollHeight-current.terminal.scrollTop-current.terminal.clientHeight<40;
-        current.terminal.textContent=current.lines.join("\n") || "No recorded events yet.";
-        current.status.textContent=current.state;
-        if(current.follow && follow) current.terminal.scrollTop=current.terminal.scrollHeight;
-        if(state.view==="guided" && path==="/api/manual-workflows/"+encodeURIComponent(state.selectedWorkflow)+"/watch") {
-          const changed=result.state!==state.workflowState || (result.optimization_state||null)!==state.optimizationState;
-          if(changed && !current.refreshing) {
+    current.render=render;current.updateMetrics=updateMetrics;
+    render();updateMetrics();
+    async function poll(){
+      if(watchSession!==current||current.busy)return;
+      current.busy=true;let catchUp=false;
+      try{
+        const result=await request(path+"?after="+encodeURIComponent(current.cursor));
+        if(watchSession!==current)return;
+        for(const e of result.events){
+          current.events.push(e);current.counts[e.event]=(current.counts[e.event]||0)+1;current.lastEvent=e.created_at;
+          if(watchGroups[e.event]==="Errors")current.errorCount=(current.errorCount||0)+1;
+          if(phaseEvents.has(e.event))current.phase=e;
+          const match=String(e.detail).match(/: (\d+)$/);
+          if(match)current.latest[e.event]=Number(match[1]);
+          if(e.event==="elapsed")current.elapsed=match?Number(match[1]):null;
+          else if(phaseEvents.has(e.event)||["done","tool_failed"].includes(e.event))current.elapsed=null;
+        }
+        current.events=current.events.slice(-1000);current.cursor=result.next_cursor;
+        current.state=result.state;current.optimization=result.optimization_state||null;
+        current.connection="Connected";current.lastSync=Date.now();
+        catchUp=result.events.length===200;
+        if(result.events.length)current.render();
+        current.updateMetrics();
+        if(state.view==="guided"&&path==="/api/manual-workflows/"+encodeURIComponent(state.selectedWorkflow)+"/watch"){
+          const changed=result.state!==state.workflowState||(result.optimization_state||null)!==state.optimizationState;
+          if(changed&&!current.refreshing){
             current.refreshing=true;
-            try { await openGuided(state.selectedWorkflow,true); }
-            finally { current.refreshing=false; }
+            try{await openGuided(state.selectedWorkflow,true);}finally{current.refreshing=false;}
           }
         }
-      } catch(e) {
-        if (watchSession!==current) return;
-        current.status.textContent="Watch unavailable: "+e.message;
-        if(e.status===401 || e.status===403 || e.status===404) { stopWatch(); return; }
-      } finally {
+      }catch(e){
+        if(watchSession!==current)return;
+        current.connection="Disconnected · "+e.message;current.updateMetrics();
+        if([401,403,404].includes(e.status)){stopWatch();return;}
+      }finally{
         current.busy=false;
-        if(watchSession===current) current.timer=setTimeout(poll,document.hidden?15000:2000);
+        if(watchSession===current)current.timer=setTimeout(poll,catchUp?50:document.hidden?15000:activeWatchStates.has(current.state)||!current.state?2000:10000);
       }
     }
-    if (!current.busy) {clearTimeout(current.timer);poll();}
+    if(!current.busy){clearTimeout(current.timer);poll();}
   }
 
   function optimizationPanel(root,w) {
@@ -865,7 +964,11 @@
   }
 
   async function openGuided(workflowId, silent = false) {
-    selectView("guided");
+    if(state.view!=="guided"){
+      state.selectedWorkflow=null;
+      selectView("guided");
+    }
+    if(String(state.selectedWorkflow)!==String(workflowId))stopWatch();
     state.selectedWorkflow = workflowId;
     const root = $("guided-detail");
     if (!silent) root.textContent = "Loading workflow details…";
@@ -877,17 +980,33 @@
       state.optimizationActive=Boolean(w.optimization_active);
       state.optimizationState=w.optimization_state||null;
       state.patchEnabled = Boolean(data.patch_enabled);
+      const expandedEvidence=silent&&Boolean(root.querySelector(".workflow-evidence")?.open);
       clear(root);
-      root.appendChild(node("p", "eyebrow", "MANUAL IMAGE WORKFLOW"));
-      root.appendChild(node("h2", "", w.requested_image));
-      root.appendChild(node("p", "info-note", "Workflow ID: " + w.id + " · Created: " + date(w.created_at)));
+      const hero=node("div","workflow-hero");
+      const heading=node("div","workflow-title");
+      heading.appendChild(node("p","eyebrow","WORKFLOW DETAILS"));
+      heading.appendChild(node("h2","",w.requested_image));
+      heading.appendChild(node("p","info-note","Created: "+date(w.created_at)));
+      const identity=node("details","workflow-identity");identity.append(node("summary","","Workflow ID"),node("code","",w.id));heading.appendChild(identity);
+      hero.appendChild(heading);
+      const heroActions=node("div","workflow-hero-actions");hero.appendChild(heroActions);
+      const badge=statusPill(w.state);badge.textContent=String(w.state).replaceAll("_"," ");heroActions.appendChild(badge);
+      root.appendChild(hero);
       const summary = node("div", "result-stats");
       for (const [title, value] of [["Current state", w.state], ["Post-fix recommendation", w.policy_status || "Pending rescan"], ["Patch mode", data.patch_enabled ? "Enabled" : "Disabled"]]) {
         const c = node("div", "mini-stat"); c.appendChild(node("strong", "", value));
         c.appendChild(node("span", "", title)); summary.appendChild(c);
       }
+      summary.classList.add("workflow-summary");
       root.appendChild(summary);
-      attachWatch(root,"/api/manual-workflows/"+encodeURIComponent(w.id)+"/watch");
+      const resultTop=node("div","workflow-result");
+      if(pipeline?.pipeline){
+        renderUnifiedSummary(resultTop,pipeline);
+        const report=button("Open detailed report",()=>openPipeline(w.pipeline_id));report.className="outline small";heroActions.appendChild(report);
+      }
+      root.appendChild(resultTop);
+      const watchRoot=node("div","workflow-watch");root.appendChild(watchRoot);
+      attachWatch(watchRoot,"/api/manual-workflows/"+encodeURIComponent(w.id)+"/watch");
       root.appendChild(node("p","info-note","Selected route: "+(w.execution_mode||"guided").replaceAll("_"," ")));
       if(w.auto_error)root.appendChild(node("p","warning",w.auto_error));
       if(w.unattended)root.appendChild(node("p","info-note","Automatic route: no additional decisions. Output: "+(w.auto_destination||"local image / report only")));
@@ -898,13 +1017,14 @@
           stop.disabled=true;
           try{await request("/api/manual-workflows/"+encodeURIComponent(w.id)+"/stop",{method:"POST"});await openGuided(w.id);}
           catch(e){notification(e.message,true);stop.disabled=false;}
-        });root.appendChild(stop);
+        });heroActions.appendChild(stop);
       }
       if(w.state==="stopping")root.appendChild(node("p","warning","Stop requested. Waiting for current safe tool boundary; no further stages or retries."));
       const optimizationVisible=w.pipeline_id && !["queued","scanning","patch_queued","patch_running","publishing","stopped","stopping"].includes(w.state);
       if(optimizationVisible&&(w.execution_mode==="auto_optimize"||w.optimization_active))optimizationPanel(root,w);
       if (w.pipeline_id && ["awaiting_approval","awaiting_publication","completed","completed_without_publish","published","patch_failed","publication_blocked"].includes(w.state)) {
-        const planBox = node("div", "panel");
+        const planBox = node("details", "advanced-evidence workflow-plan");
+        planBox.appendChild(node("summary","","Remediation planning & local AI (optional)"));
         const stage = ["awaiting_publication","completed_without_publish","published","publication_blocked"].includes(w.state) ? "residual" : "original";
         const planButton = node("button", "outline", "Review remediation plan");
         planButton.type = "button";
@@ -989,9 +1109,13 @@
       }
       const scans = pipeline?.scans || [], artifacts = pipeline?.artifacts || [], patches = pipeline?.patches || [], diffs = pipeline?.diffs || [];
       const orig = [...scans].reverse().find(s => s.phase === "original"), patched = [...scans].reverse().find(s => s.phase === "patched");
+      const evidence=node("details","advanced-evidence workflow-evidence");
+      evidence.open=expandedEvidence;
+      evidence.appendChild(node("summary","","Technical evidence · Direct DB, package versions & repository review"));
+      const evidenceBody=node("div","workflow-evidence-body");evidence.appendChild(evidenceBody);
       const direct=patched?.evidence?.direct_db_review;
       if(direct){
-        const box=section(root,"V5 direct vulnerability database review");
+        const box=section(evidenceBody,"V5 direct vulnerability database review");
         if(direct.status!=="observed"){
           box.appendChild(node("p","warning",direct.message||"Direct review unavailable; raw scanner results retained."));
         }else{
@@ -1021,7 +1145,7 @@
       }
       const independent=orig?.evidence?.independent_scan, independentFinal=patched?.evidence?.independent_scan, independentDiff=patched?.evidence?.independent_comparison;
       if(independent||independentFinal){
-        const box=section(root,"Independent Syft / Grype evidence");
+        const box=section(evidenceBody,"Independent Syft / Grype evidence");
         for(const [label,record] of [["Original",independent],["Patched",independentFinal]]){
           if(!record)continue;
           box.appendChild(node("p","info-note",label+" · "+record.status+" · "+(record.message||"")));
@@ -1036,7 +1160,7 @@
       }
       const intel=orig?.evidence?.fix_discovery, fleet=orig?.evidence?.fleet_plan;
       if(intel||fleet){
-        const box=section(root,"V4 Fix Discovery & signed binary plan");
+        const box=section(evidenceBody,"Signed binary discovery & remediation evidence");
         if(intel){
           box.appendChild(node("p","info-note","Vendor evidence: "+intel.status+(intel.message?" — "+intel.message:"")));
           if(intel.snapshot_origin)box.appendChild(node("p","hint","Snapshot: "+intel.snapshot_origin+" · file mtime: "+(intel.snapshot_file_mtime||"unknown")));
@@ -1062,6 +1186,8 @@
       }
       const sbomReady = artifacts.some(a => a.kind === "sbom" && (!orig || a.scan_id === orig.id));
       const sec = section(root, "Step-by-step progress");
+      sec.classList.add("workflow-progress");
+      root.insertBefore(sec,watchRoot);
       const ol = node("ol", "manual-timeline");
       const scanFailed = w.scan_job_status === "failed";
       stepItem(ol, "1. Queue and scan image", "Trivy inspects the actual image and saves vulnerability findings.", scanFailed ? "failed" : w.scan_job_status === "success" ? "done" : w.scan_job_status === "running" ? "running" : "waiting");
@@ -1079,10 +1205,7 @@
       stepItem(ol,w.execution_mode==="auto_optimize"?"7. Registry publication":"6. Registry publication",w.unattended&&!w.auto_destination?"Local output selected before Start; registry push not requested.":"Publish only with applicable authorization and verified evidence.",w.state==="published"?"done":w.state==="publishing"?"running":w.unattended&&!w.auto_destination||noCopa?"skipped":w.state==="publish_failed"?"failed":w.publish_decision==="skip_publish"?"skipped":"waiting");
       stepItem(ol,w.execution_mode==="auto_optimize"?"8. Final report":"7. Final report","Display original and actual final candidate findings; no invented patch result.",["published","completed","completed_without_publish"].includes(w.state)?"done":terminal?"failed":"waiting");
       sec.appendChild(ol);
-      if (pipeline?.pipeline) {
-        renderUnifiedSummary(root, pipeline);
-        root.appendChild(button("Open detailed findings →", () => openPipeline(w.pipeline_id)));
-      }
+      if(evidenceBody.childNodes.length)root.appendChild(evidence);
       if (!w.unattended && ["awaiting_publication", "publication_blocked"].includes(w.state) && !w.optimization_active &&
           ["admin", "operator"].includes(state.user?.role)) {
         const controls = section(root, "Final review: publish or stop");
@@ -1184,8 +1307,13 @@
         root.appendChild(danger);
       }
     } catch (error) {
+      if(state.selectedWorkflow!==workflowId||state.view!=="guided")return;
       if (!silent) root.textContent = error.message;
       notification(error.message, true);
+    }
+    if(!silent&&state.selectedWorkflow===workflowId&&state.view==="guided"){
+      root.scrollIntoView({block:"start",behavior:"auto"});
+      refreshGuided().catch(()=>{});
     }
   }
 

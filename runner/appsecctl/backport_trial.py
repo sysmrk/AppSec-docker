@@ -343,6 +343,7 @@ def _attempt(plan,report,catalog,stable,authorized):
         selected=candidate
         selected_result=result
         accepted_groups.append(source)
+        job_watch.emit("trial_retained")
         current_plan={**current_plan,"updates":dict(selected["updated_packages"])}
         if previous is not None and previous is not stable:
             cleanup(previous)
@@ -368,6 +369,7 @@ def _attempt(plan,report,catalog,stable,authorized):
                 break
             job_watch.checkpoint()
             started=time.monotonic()
+            job_watch.emit("trial_option",len(attempts)+1)
             mirror=chosen.get("mirror",plan["mirror"])
             if mirror not in authorized:
                 candidate,result=selected,{"status":"rejected","message":"Mirror authorization revoked"}
@@ -380,6 +382,12 @@ def _attempt(plan,report,catalog,stable,authorized):
                              "source":chosen["source"],"requested_updates":chosen.get("updates",{}),
                              "upstream_review_status":chosen.get("upstream_review_status","not_assessed")})
             attempted_sources.add(chosen["source"])
+            if result["status"] not in LOCAL_RETAINED:
+                job_watch.emit("trial_rejected")
+            elif type(result.get("trivy_net_reduction")) is int and result["trivy_net_reduction"]>0:
+                job_watch.emit("trial_reduction",result["trivy_net_reduction"])
+            elif result["status"]=="selected_local_version_only":
+                job_watch.emit("trial_version_only")
             if result["status"] not in LOCAL_RETAINED:
                 continue
             if prefer_reduction and result["status"]=="selected_local_version_only" and result.get("trivy_net_reduction",0)<=0:

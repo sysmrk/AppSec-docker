@@ -84,6 +84,7 @@
           </div>
           <div class="section-heading"><h2>Recent image workflows</h2><button class="text-button" data-view="guided">View all workflows →</button></div>
           <div class="table-wrap"><table><thead><tr><th>Image</th><th>Status</th><th>Critical</th><th>High</th><th>Created</th><th></th></tr></thead><tbody id="pipelines-body"></tbody></table></div>
+          <div class="row-controls history-pager" id="overview-pagination" aria-label="Recent workflow pages"></div>
           <div class="section-heading"><h2>Repository security jobs</h2></div>
           <div class="table-wrap"><table><thead><tr><th>Repository</th><th>Status</th><th>Findings</th><th>Started</th><th></th></tr></thead><tbody id="security-body"></tbody></table></div>
         </section>
@@ -131,16 +132,18 @@
           </form>
         </section>
         <section id="view-guided" class="view" hidden>
-          <div class="page-heading"><div><p class="eyebrow">MANUAL OPERATIONS</p><h1>My workflows</h1><p class="muted">Continue existing scans and provide approvals in the browser.</p></div><button id="guided-refresh" class="outline">↻ Refresh</button></div>
-          <div class="approval-actions" aria-label="Selected image scans">
-            <span id="pipeline-selection-count" class="muted" aria-live="polite">0 selected</span>
-            <button id="pipeline-export" class="outline small" type="button" disabled>Export selected</button>
-            <button id="pipeline-delete" class="danger-button small" type="button" disabled>Delete selected</button>
+          <div class="page-heading"><div><p class="eyebrow">SECURITY OPERATIONS</p><h1>My workflows</h1><p class="muted">Track active runs, inspect results and manage reports.</p></div><button id="guided-refresh" class="outline">Refresh</button></div>
+          <div class="workflow-history panel">
+            <div class="workflow-history-heading"><div><h2>Workflow history</h2><p class="muted small-text">Latest runs first · select a workflow to inspect execution.</p></div><div class="workflow-bulk" aria-label="Selected image scans">
+              <span id="pipeline-selection-count" class="muted small-text" aria-live="polite">0 selected</span>
+              <button id="pipeline-export" class="outline small" type="button" disabled>Export selected</button>
+              <button id="pipeline-delete" class="danger-button small" type="button" disabled>Delete selected</button>
+            </div></div>
+            <div class="table-wrap workflow-table"><table><thead><tr><th><input type="checkbox" id="pipeline-select-all" aria-label="Select all eligible workflows on this page"></th><th>Image</th><th>Status</th><th>Critical</th><th>High</th><th>Created</th><th>Action</th></tr></thead><tbody id="guided-list"></tbody></table></div>
+            <div class="row-controls history-pager" id="guided-pagination" aria-label="Workflow history pages"></div>
+            <details class="workflow-help"><summary>About report selection and deletion</summary><p class="hint">Only finished or idle workflows with a report can be selected. Export downloads HTML or ZIP. Admin deletion permanently removes local workflow history and stored evidence; published remote images and audit records are preserved.</p></details>
           </div>
-          <p class="hint">Select any idle image workflow with a completed or failed pipeline, including those awaiting approval. Queued/running jobs and jobs without a pipeline cannot be selected. Export downloads one HTML report or a ZIP. Admin deletion discards pending approvals and permanently removes workflow history/evidence; remote images and audit records are preserved.</p>
-          <div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="pipeline-select-all" aria-label="Select all eligible workflows on this page"></th><th>Image</th><th>Current step</th><th>Policy</th><th>Created</th><th></th></tr></thead><tbody id="guided-list"></tbody></table></div>
-          <div class="row-controls" id="guided-pagination" aria-label="Workflow history pages"></div>
-          <div id="guided-detail" class="panel result-panel"><div class="empty-state">Select a workflow to see progress, results and approval controls.</div></div>
+          <div id="guided-detail" class="panel result-panel workflow-detail"><div class="empty-state">Select a workflow to see progress, results and approval controls.</div></div>
         </section>
         <section id="view-inventory" class="view" hidden>
           <div class="page-heading"><div><p class="eyebrow">IMAGE INVENTORY</p><h1>Images & scans</h1><p class="muted">Real scanned images, security history and CVE changes between scans.</p></div><button id="inventory-refresh" class="outline">↻ Refresh</button></div>

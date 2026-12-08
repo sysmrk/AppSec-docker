@@ -70,8 +70,13 @@ MESSAGES={
     "apt_inventory":"Reading installed package inventory",
     "apt_simulate":"Simulating package changes",
     "apt_download":"Downloading approved version-pinned archives",
+    "trial_option":"Signed version option under evaluation",
+    "trial_reduction":"Trial with observed net Trivy reduction (findings)",
+    "trial_version_only":"Trial accepted as version-only (no verified fix credit)",
+    "trial_rejected":"Trial rejected by local evidence gate",
+    "trial_retained":"Source group candidate retained",
 }
-NUMERIC={"independent_complete","binary_candidates","db_fallback","copa_eligible","fleet_scanner_fixes","elapsed","verified","trivy_packages","trivy_languages","buildkit_step","apt_upgrades","apt_removals"}
+NUMERIC={"independent_complete","binary_candidates","db_fallback","copa_eligible","fleet_scanner_fixes","elapsed","verified","trivy_packages","trivy_languages","buildkit_step","apt_upgrades","apt_removals","trial_option","trial_reduction"}
 
 
 def checkpoint():
