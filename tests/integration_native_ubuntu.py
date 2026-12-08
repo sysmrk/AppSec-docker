@@ -1,12 +1,16 @@
 """Real signed Ubuntu Noble archive staging, offline install and inventory."""
 import subprocess
+from uuid import uuid4
 from unittest.mock import patch
 from appsecctl import native_ubuntu as ubuntu, apt_optimization as apt, scan_evidence, backport_trial
 
 def main():
     ref="ubuntu:noble-20240429"
     subprocess.run(["docker","pull","--platform","linux/amd64",ref],check=True,timeout=180)
-    image=scan_evidence.local_image_id(ref)
+    fixture="appsec-ci-ubuntu-volume:"+uuid4().hex
+    subprocess.run(["docker","build","--network=none","--pull=false","-t",fixture,"-"],
+        input=("FROM "+ref+"\nRUN mkdir -p /var/lib/mysql && echo sentinel > /var/lib/mysql/sentinel\nVOLUME [\"/var/lib/mysql\"]\n").encode(),check=True,timeout=180)
+    image=scan_evidence.local_image_id(fixture)
     before=apt.inventory(image)
     report={"Metadata":{"OS":{"Family":"ubuntu","Name":"24.04"}},"_appsec":{"image_id":image}}
     candidate=None
@@ -19,6 +23,10 @@ def main():
         assert apt.inventory(image)==before
         assert all(after[n]["version"]==v["after"] for n,v in plan["updates"].items())
         assert not candidate["publication_authorized"]
+        assert ubuntu.inspect(candidate["candidate_image_id"])["Config"]["Volumes"]==ubuntu.inspect(image)["Config"]["Volumes"]
+        subprocess.run(["docker","run","--rm","--pull=never","--network=none",
+            "--entrypoint","/bin/sh",candidate["candidate_image_id"],"-ec",
+            "test \"$(cat /var/lib/mysql/sentinel)\" = sentinel"],check=True,timeout=60)
         print("Real Ubuntu signed offline upgrades:",len(plan["updates"]))
         backport_trial.cleanup(candidate)
         candidate=None
@@ -46,6 +54,7 @@ def main():
         raise
     finally:
         backport_trial.cleanup(candidate)
+        subprocess.run(["docker","image","rm",fixture],check=False,timeout=30)
 
 if __name__=="__main__":
     main()

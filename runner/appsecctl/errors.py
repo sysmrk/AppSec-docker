@@ -10,6 +10,10 @@ import subprocess
 from typing import Any
 
 _CATALOG = [
+    ("UBUNTU_IMAGE_CONFIG_UNSUPPORTED", r"^UBUNTU_IMAGE_CONFIG_UNSUPPORTED:", "Ubuntu image platform, user or volume configuration unsupported", "Check immutable image identity, root-default user and approved application data volumes.", False),
+    ("UBUNTU_INVENTORY_INVALID", r"^UBUNTU_INVENTORY_INVALID:", "Ubuntu native inventory verification failed", "Inspect the installed dpkg database and package identities.", False),
+    ("UBUNTU_TARGET_INVALID", r"^UBUNTU_TARGET_INVALID:", "Ubuntu scan targets do not match native inventory", "Compare exact installed versions with the original scoped report.", False),
+    ("UBUNTU_REPOSITORY_STAGE_FAILED", r"^UBUNTU_REPOSITORY_STAGE_FAILED:", "Ubuntu authenticated repository staging failed", "Check approved Noble mirrors, Release signatures, TLS and focused solver diagnostics.", True),
     ("APK_IMAGE_CONFIG_UNSUPPORTED", r"^APK_IMAGE_CONFIG_UNSUPPORTED:", "Alpine image platform or volume configuration unsupported", "Inspect immutable local image identity and declared VOLUME paths. Only explicitly reviewed application data volumes are supported.", False),
     ("APK_KEY_POLICY_MISSING", r"^APK_KEY_POLICY_MISSING:", "Alpine signing key policy missing", "Provision the independently verified release-specific Alpine key manifest and keys under vendor-snapshots. Do not use untrusted target keys or bypass signature checks.", False),
     ("APK_KEY_POLICY_INVALID", r"^APK_KEY_POLICY_INVALID:", "Alpine signing key policy invalid", "Check manifest schema, release, file permissions and pinned key SHA256 digests.", False),

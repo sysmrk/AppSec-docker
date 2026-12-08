@@ -1,4 +1,5 @@
 import unittest
+import json
 import subprocess
 from unittest.mock import patch
 from appsecctl import native_ubuntu as u
@@ -106,3 +107,25 @@ class UbuntuTrialTests(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     u.plan_and_build("image",{})
                 self.assertEqual(p.call_count,expected)
+
+    def test_mariadb_volume_allowed_only_in_ubuntu_adapter(self):
+        image="sha256:"+"a"*64
+        row={"Id":image,"Os":"linux","Architecture":"amd64",
+             "Config":{"Volumes":{"/var/lib/mysql":{}},"User":""}}
+        with patch.object(u.apt,"run",return_value=json.dumps([row])):
+            with self.assertRaises(ValueError):
+                u.apt.inspect(image)
+            self.assertEqual(u.inspect(image),row)
+        for path in ("/","/var/lib/dpkg","/usr","/etc","/tmp"):
+            row["Config"]["Volumes"]={path:{}}
+            with patch.object(u.apt,"run",return_value=json.dumps([row])):
+                with self.assertRaisesRegex(RuntimeError,"UBUNTU_IMAGE_CONFIG_UNSUPPORTED:"):
+                    u.inspect(image)
+
+    def test_builder_receives_same_volume_scope(self):
+        data={"backend":"native_ubuntu","mirror":"ubuntu-official","repository_endpoints":list(u.ENDPOINTS),
+              "selection_scope":"critical_high_and_required_dependencies","updates":{}}
+        data["plan_sha256"]=u.apt.plan_digest(data)
+        with patch.dict("os.environ",{"APPSEC_PACKAGE_REGION":"global"}),patch.object(u.native_apt,"_build_exact") as build:
+            u.build(data)
+        self.assertEqual(build.call_args.kwargs["allowed_volume_paths"],u.DATA_VOLUMES)

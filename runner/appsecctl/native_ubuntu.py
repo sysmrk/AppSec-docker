@@ -1,4 +1,5 @@
 """Opt-in Ubuntu 24.04 LTS local binary remediation (official main only)."""
+from contextlib import contextmanager
 import hashlib
 import os
 import subprocess
@@ -115,19 +116,43 @@ def supports(report):
     info=(report.get("Metadata") or {}).get("OS") or {}
     return info.get("Family")=="ubuntu" and ".".join(str(info.get("Name","")).split(".")[:2])=="24.04"
 
+# Only explicitly reviewed application-data volumes. Never allow a mount
+# over APT/dpkg state, trusted keyrings, executables or staging paths.
+DATA_VOLUMES=("/var/lib/mysql","/var/lib/postgresql/data","/var/lib/postgresql",
+              "/var/lib/redis","/data")
+
+@contextmanager
+def checked_stage(code,detail):
+    try:
+        yield
+    except (StopRequested,audit.scan_evidence.NoFixableOS):
+        raise
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as exc:
+        raise RuntimeError(code+": "+detail) from exc
+
+def inspect(image):
+    with checked_stage("UBUNTU_IMAGE_CONFIG_UNSUPPORTED",
+                       "Local image identity, platform or declared volume is outside the approved Ubuntu data-volume scope"):
+        base=apt.inspect(image,allowed_volume_paths=DATA_VOLUMES)
+        if base["Config"].get("User") not in ("","root","0","0:0",None):
+            raise ValueError("Only root-default Ubuntu images supported")
+        return base
+
 def plan(image,report):
     if not supports(report) or not audit.verified({"status":"success","raw_report":report}) or report["_appsec"]["image_id"]!=image:
         raise ValueError("Verified Ubuntu 24.04 scan required")
-    base=apt.inspect(image)
-    if base["Config"].get("User") not in ("","root","0","0:0",None):
-        raise ValueError("Only root-default Ubuntu images supported")
-    rows=apt.inventory(image)
+    inspect(image)
+    with checked_stage("UBUNTU_INVENTORY_INVALID","Native dpkg package inventory could not be verified"):
+        rows=apt.inventory(image)
     focused=severity_scope.focused(report)
-    targets=focused_targets(report,image,rows) if focused else None
+    with checked_stage("UBUNTU_TARGET_INVALID","Scanner package identities did not match native inventory"):
+        targets=focused_targets(report,image,rows) if focused else None
     def probe(provider,endpoints):
         return _probe(image,endpoints,targets=targets) if focused else _probe(image,endpoints)
-    output,mirror,endpoints,attempts=apt.package_mirrors.try_ordered(apt.package_mirrors.ubuntu(),probe)
-    updates=native_apt.changes(output,rows,allow_unchanged=True)
+    with checked_stage("UBUNTU_REPOSITORY_STAGE_FAILED","Approved Ubuntu repository authentication or focused simulation failed"):
+        output,mirror,endpoints,attempts=apt.package_mirrors.try_ordered(apt.package_mirrors.ubuntu(),probe)
+    with checked_stage("APT_TRANSACTION_BLOCKED","Ubuntu exact solver plan would violate package preservation or cannot be verified"):
+        updates=native_apt.changes(output,rows,allow_unchanged=True)
     for n,v in updates.items():
         apt.container(image,'dpkg --compare-versions "$1" lt "$2"',[v["before"],v["after"]])
         selection=apt.container(image,'dpkg --get-selections "$1"',[n])
@@ -159,7 +184,7 @@ def _probe(image,endpoints,*,targets=None):
         if apt.run(["docker","inspect","--format","{{.State.ExitCode}}",name]).strip()!="0":
             raise ValueError("Ubuntu repository probe failed")
     finally:
-        subprocess.run(["docker","rm","-f",name],check=False,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        subprocess.run(["docker","rm","-fv",name],check=False,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     return output
 
 def build(data):
@@ -171,7 +196,7 @@ def build(data):
     script=TARGET_DOWNLOAD if data.get("selection_scope")=="critical_high_and_required_dependencies" else DOWNLOAD
     if severity_scope.enabled() and script!=TARGET_DOWNLOAD:
         raise ValueError("Focused Ubuntu plan required in V5")
-    return native_apt._build_exact(data,generic=True,
+    return native_apt._build_exact(data,generic=True,allowed_volume_paths=DATA_VOLUMES,
         downloader=lambda image,updates,dest:native_apt.download(image,data["mirror"],updates,dest,script=script,endpoints=endpoints,ca_bundle=CA_BUNDLE))
 
 def plan_drift(exc):

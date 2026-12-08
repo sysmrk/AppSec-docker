@@ -161,7 +161,7 @@ def download(image,mirror,updates,dest,*,script=DOWNLOAD,endpoints=None,ca_bundl
             hashes[p.name]=digest.hexdigest()
         return hashes
     finally:
-        subprocess.run(["docker","rm","-f",container],check=False,timeout=30,
+        subprocess.run(["docker","rm","-fv",container],check=False,timeout=30,
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 
@@ -189,7 +189,7 @@ def build(plan_data,report,approved,authorized_mirrors,*,generic=False):
     return candidate
 
 
-def _build_exact(plan_data, *, generic=False, archive_script=None, required_hashes=(), downloader=None, required_archive_sha256=None, allow_additions=False):
+def _build_exact(plan_data, *, generic=False, archive_script=None, required_hashes=(), downloader=None, required_archive_sha256=None, allow_additions=False, allowed_volume_paths=()):
     """Internal exact transaction builder; callers must validate authorization."""
     image=plan_data["image_id"]
     approved=plan_data["plan_sha256"]
@@ -204,7 +204,8 @@ def _build_exact(plan_data, *, generic=False, archive_script=None, required_hash
     for n,u in plan_data["updates"].items():
         if not apt.PKG.fullmatch(n) or not VERSION.fullmatch(u["after"]):
             raise ValueError("Invalid transaction pin")
-    base=apt.inspect(image)
+    base=(apt.inspect(image,allowed_volume_paths=allowed_volume_paths)
+          if allowed_volume_paths else apt.inspect(image))
     if base["Config"].get("User") not in ("","root","0","0:0",None):
         raise ValueError("Only root-default build images supported")
     uid=uuid4().hex
@@ -265,7 +266,8 @@ def _build_exact(plan_data, *, generic=False, archive_script=None, required_hash
                      "--pull=false","--network=none","--no-cache","--build-arg","BASE_IMAGE="+tag,
                      "-t",output,tmp],1800,capture=False)
         candidate_id=apt.run(["docker","image","inspect","--format","{{.Id}}",output]).strip()
-        candidate=apt.inspect(candidate_id)
+        candidate=(apt.inspect(candidate_id,allowed_volume_paths=allowed_volume_paths)
+                   if allowed_volume_paths else apt.inspect(candidate_id))
         layers=base["RootFS"]["Layers"]
         if candidate_id==image or candidate["RootFS"]["Layers"][:len(layers)]!=layers:
             raise ValueError("Candidate lineage mismatch")

@@ -291,7 +291,9 @@ def _patch_other(scan_id,pipeline_id,source,image,report,backend,strategy):
             # The adapter already returns a sanitized diagnostic. Do not
             # hide its anchored error code behind a generic prefix.
             message=str(plan.get("message","required validation unavailable"))
-            raise RuntimeError(message if message.startswith("APK_") else "Native trial blocked: "+message)
+            from .errors import classify
+            code=classify(message,"patch_build")["code"]
+            raise RuntimeError(message if message.startswith(code+":") else "Native trial blocked: "+message)
         patch_id=str(uuid4())
         output=source_repository(source)+":patched-"+patch_id[:12]
         with db.connect() as conn:
