@@ -38,12 +38,5 @@ for side in old fixed; do
   python3 /repo/scripts/verify-source-bundle.py --dsc "$dsc" --keyring "$root/$side/keyring.gpg" \
     --fingerprint "$fingerprint" --source expat --version "$version" > "$root/$side/bundle-verification.json"
 done
-dpkg-source --no-check --no-copy -x "$root/fixed/expat_2.5.0-1+deb12u1.dsc" /tmp/fixed-expat
-test -f /tmp/fixed-expat/debian/patches/CVE-2024-45490.patch
-cp /tmp/fixed-expat/debian/patches/CVE-2024-45490.patch "$root/patches/"
-python3 - "$root/patches" <<'PY'
-import hashlib,json,pathlib,sys
-p=pathlib.Path(sys.argv[1])/"CVE-2024-45490.patch"
-(p.parent/"patches.json").write_text(json.dumps([{"file":p.name,"sha256":hashlib.sha256(p.read_bytes()).hexdigest()}]))
-PY
-chmod a+r "$root"/old/* "$root"/fixed/* "$root"/baseline/* "$root"/patches/*
+# Patch selection and extraction now use the isolated discovery command.
+chmod a+r "$root"/old/* "$root"/fixed/* "$root"/baseline/*

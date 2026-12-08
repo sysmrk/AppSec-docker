@@ -54,16 +54,23 @@ expected={"exit_code":0,"stdout_sha256":hashlib.sha256(b"").hexdigest()}
 (root/"probes.json").write_text(json.dumps({"schema":"appsec.runtime-probes/v1","probes":[
     {"name":"xml-parse","argv":["/usr/bin/xmlwf","/appsec-ci-fixture.xml"],"timeout_seconds":15,"baseline":expected,"candidate":expected}]}))
 PY
-printf '%s\n' '{"schema":"appsec.source-advisory-map/v1","associations":[{"cve":"CVE-2024-45490","patch":"CVE-2024-45490.patch"}]}' > "$fixture/advisory-map.json"
+python3 "$repo/scripts/source-patch-discovery.py" --image "$builder" --source expat --version 2.5.0-1 \
+  --reference-dsc "$fixture/fixed/expat_2.5.0-1+deb12u1.dsc" --reference-keyring "$fixture/fixed/keyring.gpg" \
+  --reference-fingerprint "$(cat "$fixture/fixed/fingerprint")" --reference-version 2.5.0-1+deb12u1 \
+  --cve CVE-2024-45490 --output "$fixture/discovery"
+# Only verified selected patch bytes are staged for the unprivileged workflow.
+chmod 755 "$fixture/discovery" "$fixture/discovery/patches"
+chmod 644 "$fixture/discovery/patches/"* "$fixture/discovery/advisory-map.json"
+cp "$fixture/discovery/discovery.json" "$work/discovery-evidence.json"
 scanner=$(docker image inspect --format '{{.Id}}' aquasec/trivy:latest)
 python3 "$repo/scripts/source-workflow.py" --allow-lab-workflow \
   --builder-image "$builder" --inspector-image "$builder" --scanner "$scanner" \
   --db-cache "$APPSEC_CI_DB_CACHE" --reader "$APPSEC_CI_DB_READER" \
   --dsc "$fixture/old/expat_2.5.0-1.dsc" --keyring "$fixture/old/keyring.gpg" \
-  --fingerprint "$(cat "$fixture/old/fingerprint")" --patches "$fixture/patches" \
+  --fingerprint "$(cat "$fixture/old/fingerprint")" --patches "$fixture/discovery/patches" \
   --reference-dsc "$fixture/fixed/expat_2.5.0-1+deb12u1.dsc" --reference-keyring "$fixture/fixed/keyring.gpg" \
   --reference-fingerprint "$(cat "$fixture/fixed/fingerprint")" --reference-version 2.5.0-1+deb12u1 \
-  --advisory-map "$fixture/advisory-map.json" \
+  --advisory-map "$fixture/discovery/advisory-map.json" \
   --baseline "$fixture/baseline" --target-contract "$fixture/contract.json" \
   --probes "$fixture/probes.json" --output "$work/workflow" > "$work/summary.json" || {
     cat "$work/summary.json"
@@ -88,7 +95,11 @@ assert elf["status"]=="checked_elf_bytes_match",elf
 assert elf["baseline"]["files_verified"]>=2 and elf["candidate"]["files_verified"]>=2
 assert not elf["full_installed_payload_verified"] and elf["verified_fix_count"] is None
 print("Real installed ELF byte verification:",json.dumps(elf))
-patch=json.loads((f/"patches"/"patches.json").read_text())[0]
+discovery=json.loads((f/"discovery"/"discovery.json").read_text())
+assert discovery["status"]=="candidate_patches_discovered"
+assert discovery["association_origin"]=="signed_reference_quilt_filename"
+assert not discovery["semantic_fix_verified"] and not discovery["build_authorized"]
+patch=json.loads((f/"discovery"/"patches"/"patches.json").read_text())[0]
 assert build["build_report"]["patches"]==[{"patch":patch["file"],"sha256":patch["sha256"],"status":"applied_to_disposable_source"}]
 def hits(name):
     return [(v["PkgName"],v["InstalledVersion"],v["Severity"]) for t in load(name)["Results"]

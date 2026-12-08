@@ -53,12 +53,11 @@ def series_names(root):
             if line.strip() and not line.lstrip().startswith("#")}
 
 
-def verify(a,work):
+def extract_reference(a,work):
     trial=runpy.run_path(str(SCRIPTS/"source-patch-trial.py"))
-    helper=runpy.run_path(str(SCRIPTS/"source-binary-inspect.py"))
     verify_bundle=runpy.run_path(str(SCRIPTS/"verify-source-bundle.py"))["verify"]
-    patches=trial["load_patches"](Path(a.patches))
-    associations=mapping(helper["read_json"](Path(a.advisory_map),65536),patches)
+    if not trial["DSC_NAME"].fullmatch(Path(a.reference_dsc).name):
+        raise ValueError("Invalid reference DSC filename")
     if subprocess.run(["dpkg","--compare-versions",a.version,"lt",a.reference_version],timeout=10).returncode:
         raise ValueError("Reference source must be newer")
     dsc=Path(a.reference_dsc)
@@ -73,6 +72,15 @@ def verify(a,work):
     root=work/"reference"
     if trial["command"](["dpkg-source","--no-check","--no-copy","-x",str(stage/dsc.name),str(root)],work,120):
         raise ValueError("Reference source extraction failed")
+    return root,first
+
+
+def verify(a,work):
+    trial=runpy.run_path(str(SCRIPTS/"source-patch-trial.py"))
+    helper=runpy.run_path(str(SCRIPTS/"source-binary-inspect.py"))
+    patches=trial["load_patches"](Path(a.patches))
+    associations=mapping(helper["read_json"](Path(a.advisory_map),65536),patches)
+    root,first=extract_reference(a,work)
     series=series_names(root)
     directory=root/"debian/patches"
     if directory.resolve()!=directory or not directory.is_dir():
