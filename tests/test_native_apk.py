@@ -77,3 +77,19 @@ class NativeAPKTests(unittest.TestCase):
         raw["Results"][0]["Vulnerabilities"][0]["Severity"]="MEDIUM"
         with self.assertRaises(RuntimeError):
             apk.focused_targets(raw,image,rows)
+
+    def test_missing_release_policy_is_distinguishable(self):
+        from appsecctl.errors import safe_message
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(RuntimeError,"APK_KEY_POLICY_MISSING:") as caught:
+                apk.policy(Path(tmp),"3.24")
+            self.assertTrue(safe_message(caught.exception,"patch_build").startswith("APK_KEY_POLICY_MISSING:"))
+
+    def test_safe_stage_does_not_leak_raw_diagnostic(self):
+        from appsecctl.errors import safe_message
+        with self.assertRaisesRegex(RuntimeError,"APK_INVENTORY_INVALID:") as caught:
+            with apk.checked_stage("APK_INVENTORY_INVALID","Native inventory failed"):
+                raise ValueError("secret=DO_NOT_EXPOSE")
+        message=safe_message(caught.exception,"patch_build")
+        self.assertTrue(message.startswith("APK_INVENTORY_INVALID:"))
+        self.assertNotIn("DO_NOT_EXPOSE",message)

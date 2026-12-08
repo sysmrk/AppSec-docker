@@ -10,6 +10,12 @@ import subprocess
 from typing import Any
 
 _CATALOG = [
+    ("APK_KEY_POLICY_MISSING", r"^APK_KEY_POLICY_MISSING:", "Alpine signing key policy missing", "Provision the independently verified release-specific Alpine key manifest and keys under vendor-snapshots. Do not use untrusted target keys or bypass signature checks.", False),
+    ("APK_KEY_POLICY_INVALID", r"^APK_KEY_POLICY_INVALID:", "Alpine signing key policy invalid", "Check manifest schema, release, file permissions and pinned key SHA256 digests.", False),
+    ("APK_INVENTORY_INVALID", r"^APK_INVENTORY_INVALID:", "Alpine native inventory verification failed", "Check the original image identity, APK major version, architecture and installed package database.", False),
+    ("APK_TARGET_INVALID", r"^APK_TARGET_INVALID:", "Alpine scan targets do not match native inventory", "Compare exact installed versions with the original scoped scanner report.", False),
+    ("APK_REPOSITORY_STAGE_FAILED", r"^APK_REPOSITORY_STAGE_FAILED:", "Alpine authenticated repository staging failed", "Check region-approved APK mirrors, signed index, exact transaction and archive availability.", True),
+    ("APK_ARCHIVES_INVALID", r"^APK_ARCHIVES_INVALID:", "Alpine staged archives failed validation", "Check exact archive names, sizes and signed transaction plan.", False),
     ("APT_REPOSITORY_TRUST", r"^APT_REPOSITORY_TRUST:", "APT mirror failed authenticated validation", "Inspect the named approved repository and its TLS, signatures and Release metadata. Do not disable trust verification.", False),
     ("APT_REPOSITORIES_UNAVAILABLE", r"^APT_REPOSITORIES_UNAVAILABLE:", "No approved APT mirror could be reached", "Check approved mirror availability and priority; package coverage is unresolved.", True),
     ("APT_TRANSACTION_BLOCKED", r"^APT_TRANSACTION_BLOCKED:", "APT transaction was not compatible", "Inspect exact version pins, dependency closure and preservation constraints. Other independent candidates may still be considered.", False),

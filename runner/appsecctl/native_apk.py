@@ -1,5 +1,6 @@
 """Opt-in Alpine 3.22 / APK v2 local-only signed native transaction."""
 from datetime import date
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -40,11 +41,25 @@ def digest(path):
             h.update(block)
     return h.hexdigest()
 
+@contextmanager
+def checked_stage(code,detail):
+    """Preserve a fixed diagnostic without exposing arbitrary tool output."""
+    try:
+        yield
+    except StopRequested:
+        raise
+    except (OSError,ValueError,RuntimeError,TypeError,KeyError,subprocess.SubprocessError) as exc:
+        raise RuntimeError(code+": "+detail) from exc
+
+
 def policy(root=ROOT,release=RELEASE):
     if release not in SUPPORTED:
         raise ValueError("Unsupported Alpine key scope")
     prefix="alpine-keys" if release==RELEASE else "alpine-"+release+"-keys"
-    data=ab.read_bounded(root/(prefix+".json"),65536)
+    path=root/(prefix+".json")
+    if not path.exists():
+        raise RuntimeError("APK_KEY_POLICY_MISSING: Required release-specific operator trust manifest is missing")
+    data=ab.read_bounded(path,65536)
     doc=json.loads(data)
     if not isinstance(doc,dict) or set(doc)!={"schema","release","keys"} or doc["schema"]!="appsec.alpine-keys/v1" or doc["release"]!=release:
         raise ValueError("Invalid Alpine trust policy")
@@ -250,10 +265,16 @@ def build(image,report,root=ROOT):
     if base["Config"].get("User") not in ("","root","0","0:0",None):
         raise ValueError("Root-default Alpine images only")
     release=release_for(report)
-    trust,keys=policy(root,release)
-    before=inventory(image,release)
+    prefix="alpine-keys" if release==RELEASE else "alpine-"+release+"-keys"
+    if not (root/(prefix+".json")).exists():
+        raise RuntimeError("APK_KEY_POLICY_MISSING: Required release-specific operator trust manifest is missing")
+    with checked_stage("APK_KEY_POLICY_INVALID","Pinned signing key manifest or key file failed validation"):
+        trust,keys=policy(root,release)
+    with checked_stage("APK_INVENTORY_INVALID","Local image release, APK version, architecture or installed package inventory failed verification"):
+        before=inventory(image,release)
     focused=severity_scope.focused(report)
-    targets=focused_targets(report,image,before["packages"]) if focused else None
+    with checked_stage("APK_TARGET_INVALID","Scoped scanner package identities do not match native inventory"):
+        targets=focused_targets(report,image,before["packages"]) if focused else None
     uid=uuid4().hex
     tag="appsec-lab/apk-base:"+uid
     output="appsec-lab/apk-upgraded:"+uid
@@ -263,11 +284,13 @@ def build(image,report,root=ROOT):
             ctx=Path(tmp)
             repo=ctx/"repository";repo.mkdir()
             job_watch.emit("apk_plan")
-            updates,provider,repository,attempts=apt.package_mirrors.try_ordered(
-                apt.package_mirrors.alpine(),lambda name,url:stage(image,keys,repo,before["packages"],release,repository=url,targets=targets))
+            with checked_stage("APK_REPOSITORY_STAGE_FAILED","Approved mirror index authentication, simulation or exact archive staging failed"):
+                updates,provider,repository,attempts=apt.package_mirrors.try_ordered(
+                    apt.package_mirrors.alpine(),lambda name,url:stage(image,keys,repo,before["packages"],release,repository=url,targets=targets))
             if not updates:
                 return None,{"status":"no_updates","backend":"native_apk","release":release,"target_packages":targets,"mirror":provider,"repository":repository,"mirror_attempts":attempts,"publication_authorized":False}
-            hashes=verify_stage(repo,updates)
+            with checked_stage("APK_ARCHIVES_INVALID","Staged archive set or size did not match the exact plan"):
+                hashes=verify_stage(repo,updates)
             if policy(root,release)[0]!=trust:
                 raise ValueError("Alpine trust policy changed")
             keydir=ctx/"keys";keydir.mkdir()
