@@ -39,7 +39,28 @@ class SourceBuildContractsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.derive(i,r,ID,"13","arm64")
 
-    def test_bin_nmu_and_local_version_blocked(self):
+    def test_bin_nmu_and_epoch_preserved(self):
         i,r=self.fixture()
         i["example"]={("1.0-1+b1","example","1.0-1","amd64")}
-        self.assertEqual(c.derive(i,r,ID,"13","amd64")["status"],"partial")
+        i["example-common"]={("1:1.0-1","example","1.0-1","all")}
+        out=c.derive(i,r,ID,"13","amd64")
+        self.assertEqual(out["status"],"observed")
+        contract=out["contracts"][0]
+        self.assertEqual(contract["schema"],"appsec.source-build-target/v2")
+        self.assertEqual({x["package"]:x["binary_version"] for x in contract["required_binaries"]},
+                         {"example":"1.0-1+b1","example-common":"1:1.0-1"})
+
+    def test_real_report_style_util_linux_versions(self):
+        version="2.41.5-0+deb13u1"
+        versions={"util-linux":version,"bsdutils":"1:"+version,
+                  "login":"1:4.16.0-2+really"+version}
+        index={p:{(v,"util-linux",version,"amd64")} for p,v in versions.items()}
+        rows=[{"after_identity":[v,"util-linux",version,"amd64"],"after_occurrences":4} for v in versions.values()]
+        out=c.derive(index,rows,ID,"13","amd64")
+        self.assertEqual(out["status"],"observed")
+        self.assertEqual({p["package"]:p["binary_version"] for p in out["contracts"][0]["required_binaries"]},versions)
+
+    def test_previously_local_source_blocked(self):
+        i={"example":{("1.0-1+zzappsec1","example","1.0-1+zzappsec1","amd64")}}
+        rows=[{"after_identity":["1.0-1+zzappsec1","example","1.0-1+zzappsec1","amd64"],"after_occurrences":1}]
+        self.assertEqual(c.derive(i,rows,ID,"13","amd64")["status"],"partial")

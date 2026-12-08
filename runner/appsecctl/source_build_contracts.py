@@ -36,8 +36,8 @@ def derive(index, rows, image, release, architecture):
             blocked.append({"source":source,"reason":"Missing or mixed installed source versions"})
             continue
         version=next(iter(versions))
-        if any(binary!=version for _,_,_,binary in entries) or version.endswith("+appsec1"):
-            blocked.append({"source":source,"reason":"Mixed binary/source version, binNMU or previously local-built source unsupported"})
+        if version.endswith(("+appsec1","+zzappsec1")) or any(not vendor.VERSION.fullmatch(binary) for _,_,_,binary in entries):
+            blocked.append({"source":source,"reason":"Invalid or previously local-built source version"})
             continue
         identities={(p,a) for p,a,_,_ in entries}
         if (not 1<=len(identities)<=128 or len(identities)!=len(entries)
@@ -46,10 +46,12 @@ def derive(index, rows, image, release, architecture):
                        for p,a in identities)):
             blocked.append({"source":source,"reason":"Unsupported, ambiguous or excessive binary identities"})
             continue
-        contracts.append({"schema":"appsec.source-build-target/v1","target_image_id":image,
+        mixed=any(binary!=version for _,_,_,binary in entries)
+        pins={(name,arch):binary for name,arch,_,binary in entries}
+        contracts.append({"schema":"appsec.source-build-target/v2" if mixed else "appsec.source-build-target/v1","target_image_id":image,
                           "distribution":"debian","release":release,"architecture":architecture,
                           "source":source,"source_version":version,
-                          "required_binaries":[{"package":p,"architecture":a} for p,a in sorted(identities)]})
+                          "required_binaries":[{"package":p,"architecture":a,**({"binary_version":pins[(p,a)]} if mixed else {})} for p,a in sorted(identities)]})
     return {"status":"partial" if blocked else "observed","target_image_id":image,
             "platform":"linux/"+architecture,"contracts":contracts,"blocked":blocked,
             "inventory_origin":"scanner_inventory_matched_native_dpkg",

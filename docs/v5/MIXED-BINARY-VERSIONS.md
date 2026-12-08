@@ -12,9 +12,8 @@ simulation, candidate inventory and CVE evidence use the exact versions.
 Missing outputs, unexpected source identities, downgrade, hold, dependency
 changes and mixed installed source versions remain blocked.
 
-The normal worker still blocks mixed-version source contracts until
-the lab path is validated. The source CI includes a synthetic mixed
-version fixture in addition to the v1 fixture. This does not prove
-that actual util-linux or acl source packages build or produce compatible
-upgrades. No automatic source build or fix credit. Real package validation
-and worker contract activation are separate acceptance gates.
+The mixed-version synthetic lab passed end-to-end in CI run 48011164563
+(two upgraded packages, unchanged inventory count 206). The worker now
+emits v2 contracts for mixed binary versions. No automatic source build
+or fix credit is authorized. Actual util-linux and acl builds remain
+unverified. Older persisted reports are not retroactively changed.

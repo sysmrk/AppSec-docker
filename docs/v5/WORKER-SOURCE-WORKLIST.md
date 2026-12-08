@@ -20,3 +20,7 @@ or remote build execution. Build requires trusted signed bundles, explicit
 CVE/patch association and an isolated lab with vetted images/probes.
 No production worker executes arbitrary packaging scripts; no extra CVE
 fix or publication authority. Current source adapter: Debian 12/13 amd64.
+
+Mixed binary versions are now pinned individually using the v2 contract.
+Different installed source versions, ambiguous identities and previously
+locally rebuilt sources remain blocked. The worklist remains non-executing.

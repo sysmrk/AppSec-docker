@@ -14,7 +14,8 @@ FIXTURES={
     "rhel":("redhat","registry.access.redhat.com/ubi9/ubi:9.4"),
     "rocky":("rocky","rockylinux:9"),
     "almalinux":("alma","almalinux:9.3"),
-    "ol":("oracle","oraclelinux:9"),
+    # Verified December 7 CI: 6 upgrades, including a targeted libgcc upgrade.
+    "ol":("oracle","oraclelinux@sha256:7a825962bb3cd979816008f4fc21629bac78f489ac92786a2aa40d571b411383"),
 }
 KEY_PREFIX={"rhel":"RPM-GPG-KEY-redhat","rocky":"RPM-GPG-KEY-Rocky","almalinux":"RPM-GPG-KEY-AlmaLinux","ol":"RPM-GPG-KEY-oracle"}
 
