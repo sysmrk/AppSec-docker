@@ -150,6 +150,9 @@ def replan_verified(raw,record,previous):
                     "target_image_id","raw_remaining_os_occurrences",
                     "non_os_occurrences_outside_source_adapter","unresolved_occurrences","unresolved_findings"))):
             return unavailable("Replanned worklist differs from recorded finding coverage")
+        from . import source_reference_selection
+        for entry in updated["entries"]:
+            entry["reference_options"]=source_reference_selection.options(entry,record["rows"])
         return {**updated,"planning_origin":"historical_report_live_native_inventory_recheck",
                 "db_sha256":record["db_sha256"],"fresh_scan_performed":False,
                 "persisted_report_changed":False,

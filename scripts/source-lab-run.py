@@ -159,7 +159,21 @@ def run(a,output):
         for image in (contract["target_image_id"],a.builder_image or a.builder_base,a.inspector_image,a.scanner):
             if not ID.fullmatch(image) or scan_evidence.local_image_id(image)!=image:
                 raise ValueError("Exact local immutable tool and target images required")
-        report.update(target_contract=contract,requested_cves=cves,reference_version=a.reference_version)
+        from appsecctl import source_reference_selection as selection
+        ref_suite=a.reference_suite or selection.SUITES[contract["release"]]
+        if a.reference_version=="auto":
+            worklist=helper["read_json"](a.worklist,16*1024*1024)
+            if worklist.get("planning_origin")!="historical_report_live_native_inventory_recheck":
+                raise ValueError("Auto reference requires source-worklist --replan output")
+            entry=next(r for r in worklist["entries"] if r["source"]==contract["source"])
+            chosen=selection.select(entry,a.allow_newer_reference)
+            a.reference_version=chosen["reference_version"]
+            ref_suite=chosen["reference_suite"]
+            report["reference_selection"]=chosen
+        if ref_suite!=selection.SUITES[contract["release"]] and not a.allow_newer_reference:
+            raise ValueError("Newer source reference requires explicit --allow-newer-reference")
+        report.update(target_contract=contract,requested_cves=cves,reference_version=a.reference_version,
+                      reference_suite=ref_suite,cross_release_binary_installation_authorized=False)
         report["stages"][current]="completed"
         current="acquisition"
         contract_path=output/"target-contract.json"
@@ -172,7 +186,7 @@ def run(a,output):
             acquire=runpy.run_path(str(SCRIPTS/"source-acquire.py"))
             acquisition=acquire["prepare"](SimpleNamespace(
                 target_contract=contract_path,acquisition_image=a.acquisition_image,
-                reference_version=a.reference_version,original_keyring=a.original_keyring,
+                reference_version=a.reference_version,reference_suite=ref_suite,original_keyring=a.original_keyring,
                 reference_keyring=a.reference_keyring,original_fingerprint=a.original_fingerprint,
                 reference_fingerprint=a.reference_fingerprint,mirror=a.mirror,output=output/"acquired"))
             report["stages"][current]="completed"
@@ -263,6 +277,8 @@ def main():
     builder.add_argument("--builder-image")
     builder.add_argument("--builder-base")
     p.add_argument("--builder-mirror",action="append")
+    p.add_argument("--reference-suite",choices=("bookworm","trixie","forky"))
+    p.add_argument("--allow-newer-reference",action="store_true",help="Permit newer source-only patch reference, never binary installation")
     p.add_argument("--acquisition-image")
     p.add_argument("--mirror",action="append")
     for key in ("prepared-original-dsc","prepared-reference-dsc","prepared-baseline"):
@@ -278,6 +294,8 @@ def main():
             p.error("Use all three prepared inputs without acquisition options")
     elif not a.acquisition_image or not a.mirror or not ID.fullmatch(a.acquisition_image):
         p.error("Trusted immutable acquisition image and ordered mirrors required")
+    if a.reference_version=="auto" and (not a.worklist or any(prepared) or a.reference_suite):
+        p.error("Auto reference requires replanned worklist and mirror acquisition; no explicit reference suite")
     if bool(a.builder_base)!=bool(a.builder_mirror):
         p.error("Automatic builder preparation requires --builder-base and ordered --builder-mirror options")
     if not 1<=a.scan_timeout<=1800:

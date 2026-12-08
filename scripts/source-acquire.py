@@ -63,13 +63,20 @@ APT::Get::AllowUnauthenticated "false";
 APT::Update::Error-Mode "any";
 EOF
 export APT_CONFIG="$work/apt.conf"
+if test "$mode" = reference; then
+    # Other-release source indices ONLY. Never add binary sources from
+    # another release to the dependency builder or target transaction.
+    ref_suite="$1"; shift
+    case "$ref_suite" in trixie|forky) ;; *) exit 21;; esac
+    printf 'deb-src [signed-by=%s] %s %s main\n' "$key" "$main" "$ref_suite" > "$work/sources"
+fi
 apt-get update >&2
 '''
 
 SCRIPT=APT_SETUP+r'''
 cd /tmp/appsec-input
 case "$mode" in
- source) apt-get source --download-only --only-source "$@" ;;
+ source|reference) apt-get source --download-only --only-source "$@" ;;
  binary) apt-get download "$@" ;;
  *) exit 21 ;;
 esac
@@ -186,6 +193,13 @@ def prepare(a):
     if subprocess.run(["dpkg","--compare-versions",version,"lt",a.reference_version],timeout=10).returncode:
         raise ValueError("Explicit newer reference version required")
     apt.inspect(a.acquisition_image)
+    from appsecctl import source_reference_selection as selection
+    reference_suite=getattr(a,"reference_suite",None) or selection.SUITES[release]
+    newer={suite for rel,suite in selection.SUITES.items() if int(rel)>int(release)}
+    if reference_suite!=selection.SUITES[release] and reference_suite not in newer:
+        raise ValueError("Unsupported reference source suite")
+    reference_mode="source" if reference_suite==selection.SUITES[release] else "reference"
+    reference_pins=([reference_suite] if reference_mode=="reference" else [])+[source+"="+a.reference_version]
     catalog=authorized(a.mirror)
     # Stage privately. The final destination appears only after all checks.
     output=a.output.resolve()
@@ -195,14 +209,15 @@ def prepare(a):
         root=Path(tmp)/"inputs";root.mkdir(mode=0o700)
         original,oa=ordered(a.acquisition_image,release,catalog,"source",[source+"="+version],root/"original",
                             lambda p:source_check(p,source,version,a.original_keyring,a.original_fingerprint))
-        reference,ra=ordered(a.acquisition_image,release,catalog,"source",[source+"="+a.reference_version],root/"reference",
+        reference,ra=ordered(a.acquisition_image,release,catalog,reference_mode,reference_pins,root/"reference",
                              lambda p:source_check(p,source,a.reference_version,a.reference_keyring,a.reference_fingerprint))
         pins=[r["package"]+(":"+r["architecture"] if r["architecture"]!="all" else "")+"="+r.get("binary_version",version)
               for r in contract["required_binaries"]]
         baseline,ba=ordered(a.acquisition_image,release,catalog,"binary",pins,root/"baseline",
                             lambda p:baseline_check(p,contract))
         receipt={"schema":"appsec.source-input-acquisition/v1","status":"exact_inputs_acquired",
-                 "target_contract":contract,"reference_version":a.reference_version,
+                 "target_contract":contract,"reference_version":a.reference_version,"reference_suite":reference_suite,
+                 "cross_release_binary_installation_authorized":False,
                  "region":mirrors.region(),"approved_mirror_priority":list(catalog),
                  "original":original,"reference":reference,"baseline":baseline,
                  "mirror_attempts":{"original":oa,"reference":ra,"baseline":ba},
@@ -223,6 +238,7 @@ def main():
     for k in ("acquisition-image","original-fingerprint","reference-fingerprint","reference-version"):
         p.add_argument("--"+k,required=True)
     p.add_argument("--mirror",action="append",required=True)
+    p.add_argument("--reference-suite",choices=("bookworm","trixie","forky"),help="Explicit source-only reference suite")
     p.add_argument("--allow-lab-acquisition",action="store_true",required=True)
     a=p.parse_args()
     os.umask(0o077)

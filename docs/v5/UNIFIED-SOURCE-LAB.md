@@ -54,3 +54,20 @@ cleartext from a second pinned GPG verification of the exact signed DSC.
 Its archive manifest is compared again to the previously verified bundle,
 and its SHA256 is recorded separately. This handles dpkg-checkbuilddeps'
 rejection of clearsigned input without skipping signature verification.
+
+Reference selection: export source-worklist --replan after live native
+inventory verification. Each entry now includes reference_options from
+the stored Direct DB rows, with CVE coverage and exact Debian version
+thresholds. A threshold is a lead, not proof that the archive exists.
+Use --reference-version auto with --worklist and mirror acquisition to
+choose a complete same-release reference automatically. Explicit
+--allow-newer-reference permits newer-release complete source-only
+thresholds (trixie/forky). Explicit --reference-suite can also choose the
+reference source suite for manual versions. In that case only deb-src
+for the newer suite is used for reference acquisition; original archives,
+baseline binary packages and builder dependencies remain target-release
+restricted. No automatic historical snapshot, international mirror
+fallback, cross-release binary installation or fix credit. Missing exact
+version, incomplete thresholds, untrusted signer or missing named patch
+stops the lab run. Vendor tracker and other-release leads outside the
+supported numbered Direct DB buckets are not automatically selected.
