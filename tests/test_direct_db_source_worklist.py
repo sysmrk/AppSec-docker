@@ -17,7 +17,7 @@ class WorklistTests(unittest.TestCase):
         raw={"_appsec":{"image_id":ID,"scope":severity_scope.FOCUSED},"Results":[
             {"Class":"os-pkgs","Vulnerabilities":findings},
             {"Class":"lang-pkgs","Vulnerabilities":[{"Severity":"CRITICAL"}]}]}
-        contract={"source":"src-a","source_version":"1","target_image_id":ID,
+        contract={"source":"src-a","source_version":"1","target_image_id":ID,"release":"13",
                   "required_binaries":[{"package":"a","architecture":"amd64"},{"package":"sibling","architecture":"all"}]}
         contracts={"status":"partial","target_image_id":ID,"contracts":[contract],
                    "blocked":[{"source":"src-b","reason":"Mixed versions"}]}
@@ -55,7 +55,7 @@ class WorklistTests(unittest.TestCase):
         record.update(candidate_native_inventory_check=native,db_sha256="a"*64)
         previous=w.build(raw,record,old_contracts)
         updated=copy.deepcopy(old_contracts)
-        updated["contracts"].append({"source":"src-b","source_version":"1","target_image_id":ID,
+        updated["contracts"].append({"source":"src-b","source_version":"1","target_image_id":ID,"release":"13",
           "required_binaries":[{"package":"b","architecture":"amd64","binary_version":"1"}],
           "schema":"appsec.source-build-target/v2"})
         updated["blocked"]=[]

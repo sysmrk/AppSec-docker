@@ -47,3 +47,11 @@ class SourceAcquisitionTests(unittest.TestCase):
         self.assertIn("APT::Get::AllowUnauthenticated",m.SCRIPT)
         self.assertIn('Acquire::Check-Valid-Until "true"',m.SCRIPT)
         self.assertNotIn("apt-get install",m.SCRIPT)
+
+    def test_newer_reference_sources_only(self):
+        block=m.APT_SETUP.split('if test "$mode" = reference; then',1)[1].split("apt-get update",1)[0]
+        self.assertIn('deb-src [signed-by=',block)
+        self.assertNotIn("printf 'deb ",block)
+        self.assertIn('> "$work/sources"',block)
+        self.assertIn("trixie|forky",block)
+        self.assertIn("source|reference) apt-get source --download-only",m.SCRIPT)
