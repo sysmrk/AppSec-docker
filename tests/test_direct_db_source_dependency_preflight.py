@@ -40,7 +40,7 @@ class DependencyPreflightTests(unittest.TestCase):
         c["schema"]="appsec.source-build-target/v2"
         c["required_binaries"][0]["binary_version"]="1:1.0-1"
         c["required_binaries"][1]["binary_version"]="1.0-1"
-        raw=raw.replace("example\t1.0-1","example\t1:1.0-1")
+        raw=raw.replace("example\t1.0-1\tamd64","example\t1:1.0-1\tamd64",1)
         installed=m.exact_installed(raw,c)
         versions={("example","amd64"):"1:1.0-1+zzappsec1",("example-common","all"):"1.0-1+zzappsec1"}
         sim=("2 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n"
