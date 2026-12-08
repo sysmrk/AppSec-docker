@@ -53,6 +53,8 @@
   function showLogin() {
     stopWatch();
     state.user = null;
+    state.selectedWorkflow=null;state.workflowState=null;state.optimizationState=null;
+    $("guided-detail").replaceChildren(node("div","empty-state","Select a workflow to see progress, results and approval controls."));
     selectedPipelines.clear();
     guidedPage = 1; guidedRows = []; guidedRequest++; guidedExpanded = false;
     overviewPage = 1; overviewExpanded = false; overviewRequest++;
@@ -690,6 +692,7 @@
       const statusCell=cell(row,"");
       const pill=statusPill(w.state);pill.textContent=String(w.state||"unknown").replaceAll("_"," ");
       statusCell.appendChild(pill);
+      if(w.policy_status)statusCell.appendChild(node("span","workflow-policy small-text muted",String(w.policy_status).replaceAll("_"," ")));
       cell(row,w.critical_count,"workflow-critical");
       cell(row,w.high_count,"workflow-high");
       cell(row, date(w.created_at),"workflow-date");
@@ -796,7 +799,7 @@
     controls.append(category,search,followButton,copyButton);box.appendChild(controls);
     const terminal=node("div","watch-events");terminal.tabIndex=0;terminal.setAttribute("aria-label","Recorded execution events");box.appendChild(terminal);
     const count=node("p","hint");box.appendChild(count);
-    const note=node("p","hint","Recorded worker events only · active poll every 2s · last 1,000 events in this browser session. Counts are events, not unique packages or CVEs. No raw commands, secrets or fabricated completion percentage.");box.appendChild(note);
+    const note=node("p","hint","Recorded worker events only · active poll every 2s (10s when idle) · last 1,000 events in this browser session. Counts describe observed events, not unique packages or CVEs. No raw commands, secrets or fabricated completion percentage.");box.appendChild(note);
     function render(){
       const oldScroll=terminal.scrollTop;
       const events=current.events.filter(e=>(current.filter==="All"||(watchGroups[e.event]||"Other")===current.filter)&&
@@ -826,7 +829,7 @@
       values.trials.textContent=String(current.counts.trial_option||current.counts.backport_trial||0);
       values.errors.textContent=String(current.errorCount||0);
       clear(counters);
-      for(const [label,n] of [["Pull failures",current.counts.pull_failed],["APT fetch events",current.counts.apt_fetch],["APT install events",current.counts.apt_install],["Candidates discovered",current.latest.binary_candidates],["Last reported upgrade count",current.latest.apt_upgrades],["Reducing trials",current.counts.trial_reduction],["Version-only trials",current.counts.trial_version_only],["Rejected trials",current.counts.trial_rejected]]){
+      for(const [label,n] of [["Pull failures",current.counts.pull_failed],["APT fetch events",current.counts.apt_fetch],["APT install events",current.counts.apt_install],["Candidates discovered",current.latest.binary_candidates],["Last reported upgrade count",current.latest.apt_upgrades],["Reducing trials",current.counts.trial_reduction],["Last trial net reduction",current.latest.trial_reduction],["Version-only trials",current.counts.trial_version_only],["Rejected trials",current.counts.trial_rejected],["Source groups retained",current.counts.trial_retained]]){
         const item=node("span","watch-counter");item.append(node("strong","",n??"—"),node("span","",label));counters.appendChild(item);
       }
       if(current.optimization)stateLabel.textContent+=" · "+current.optimization.replaceAll("_"," ");
@@ -1187,7 +1190,12 @@
       const sbomReady = artifacts.some(a => a.kind === "sbom" && (!orig || a.scan_id === orig.id));
       const sec = section(root, "Step-by-step progress");
       sec.classList.add("workflow-progress");
-      root.insertBefore(sec,watchRoot);
+      if(activeWatchStates.has(w.state)) {
+        root.insertBefore(watchRoot,resultTop);
+        root.insertBefore(sec,resultTop);
+      } else {
+        root.insertBefore(sec,watchRoot);
+      }
       const ol = node("ol", "manual-timeline");
       const scanFailed = w.scan_job_status === "failed";
       stepItem(ol, "1. Queue and scan image", "Trivy inspects the actual image and saves vulnerability findings.", scanFailed ? "failed" : w.scan_job_status === "success" ? "done" : w.scan_job_status === "running" ? "running" : "waiting");

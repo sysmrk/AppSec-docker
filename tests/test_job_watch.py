@@ -44,3 +44,25 @@ class WatchTests(unittest.TestCase):
             self.assertIn("certificate failed",cm.exception.stderr)
             with self.assertRaisesRegex(RuntimeError,"capture limit"):
                 watch.capture_output([sys.executable,"-c","print('x'*1000)"],max_bytes=100)
+
+    def test_trial_outcomes_are_fixed_numeric_or_fixed_text(self):
+        with patch.object(watch.db,"connect") as connect:
+            token=watch.CURRENT.set(("image","test-id"))
+            try:
+                watch.emit("trial_option",2)
+                watch.emit("trial_reduction",3)
+                watch.emit("trial_rejected")
+                watch.emit("trial_version_only")
+                conn=connect.return_value.__enter__.return_value
+                entries=[c.args[1] for c in conn.execute.call_args_list if "INSERT INTO" in c.args[0]]
+                self.assertEqual(entries,[
+                    ("test-id","trial_option","Signed version option under evaluation: 2"),
+                    ("test-id","trial_reduction","Trial with observed net Trivy reduction (findings): 3"),
+                    ("test-id","trial_rejected","Trial rejected by local evidence gate"),
+                    ("test-id","trial_version_only","Trial accepted as version-only (no verified fix credit)")])
+                watch.emit("trial_reduction","secret")
+                watch.emit("trial_reduction",-1)
+                watch.emit("trial_rejected",1)
+                self.assertEqual(len([c for c in conn.execute.call_args_list if "INSERT INTO" in c.args[0]]),4)
+            finally:
+                watch.CURRENT.reset(token)
