@@ -1,5 +1,6 @@
 import copy
 import unittest
+from unittest.mock import patch
 from appsecctl import source_worklist as w, severity_scope
 
 ID="sha256:"+"a"*64
@@ -47,3 +48,32 @@ class WorklistTests(unittest.TestCase):
         c["target_image_id"]="sha256:"+"b"*64
         with self.assertRaises(ValueError):
             w.build(r,d,c)
+
+    def test_replan_without_modifying_persisted_findings(self):
+        raw,record,old_contracts=self.fixture()
+        native={"matches":True,"package_identities":3}
+        record.update(candidate_native_inventory_check=native,db_sha256="a"*64)
+        previous=w.build(raw,record,old_contracts)
+        updated=copy.deepcopy(old_contracts)
+        updated["contracts"].append({"source":"src-b","source_version":"1","target_image_id":ID,
+          "required_binaries":[{"package":"b","architecture":"amd64","binary_version":"1"}],
+          "schema":"appsec.source-build-target/v2"})
+        updated["blocked"]=[]
+        updated["status"]="observed"
+        saved=copy.deepcopy(record)
+        with patch("appsecctl.direct_db_review.verify_inventory",return_value=native),patch("appsecctl.source_build_contracts.from_verified_report",return_value=updated):
+            out=w.replan_verified(raw,record,previous)
+        self.assertEqual(out["awaiting_inputs_occurrences"],3)
+        self.assertEqual(out["blocked_occurrences"],0)
+        self.assertEqual(out["raw_remaining_os_occurrences"],4)
+        self.assertFalse(out["fresh_scan_performed"])
+        self.assertFalse(out["persisted_report_changed"])
+        self.assertIsNone(out["verified_fix_count"])
+        self.assertEqual(record,saved)
+
+    def test_replan_fails_on_native_mismatch(self):
+        raw,record,contracts=self.fixture()
+        previous=w.build(raw,record,contracts)
+        record["candidate_native_inventory_check"]={"matches":True,"package_identities":3}
+        with patch("appsecctl.direct_db_review.verify_inventory",return_value={"matches":True,"package_identities":4}):
+            self.assertEqual(w.replan_verified(raw,record,previous)["status"],"unavailable")

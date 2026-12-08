@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 import hashlib
 import json
 import re
+import subprocess
 
 from . import severity_scope
 
@@ -104,7 +105,7 @@ def build(report,review,contracts):
             "execution_authorized":False,"publication_authorized":False,"verified_fix_count":None}
 
 
-def from_pipeline(payload):
+def from_pipeline(payload, *, replan=False):
     from . import remediation_audit
     result=remediation_audit.analyze(payload)
     if result.get("comparison")!="observed" or result.get("severity_scope")!="critical_high":
@@ -123,4 +124,36 @@ def from_pipeline(payload):
     expected=build(raw,record,record.get("source_build_contracts") or {})
     if expected!=worklist:
         return unavailable("Persisted source worklist does not reconcile to current report")
-    return worklist
+    if not replan:
+        return worklist
+    return replan_verified(raw,record,worklist)
+
+
+def replan_verified(raw,record,previous):
+    """Re-evaluate only the source contract gate on historical scan evidence.
+
+    The local candidate must still match its recorded immutable ID and
+    native inventory. Does not refresh or re-evaluate advisory data.
+    Never updates the stored report.
+    """
+    from . import direct_db_review, source_build_contracts
+    try:
+        native=direct_db_review.verify_inventory(raw)
+        if native!=record.get("candidate_native_inventory_check") or native.get("matches") is not True:
+            return unavailable("Current native inventory differs from stored candidate evidence")
+        contracts=source_build_contracts.from_verified_report(raw,record,native)
+        if contracts.get("status") not in ("observed","partial"):
+            return unavailable(contracts.get("reason","Current contract planning unavailable"))
+        updated=build(raw,record,contracts)
+        if (updated.get("status")!="observed"
+                or any(updated.get(k)!=previous.get(k) for k in (
+                    "target_image_id","raw_remaining_os_occurrences",
+                    "non_os_occurrences_outside_source_adapter","unresolved_occurrences","unresolved_findings"))):
+            return unavailable("Replanned worklist differs from recorded finding coverage")
+        return {**updated,"planning_origin":"historical_report_live_native_inventory_recheck",
+                "db_sha256":record["db_sha256"],"fresh_scan_performed":False,
+                "persisted_report_changed":False,
+                "previous_awaiting_inputs_occurrences":previous["awaiting_inputs_occurrences"],
+                "previous_blocked_occurrences":previous["blocked_occurrences"]}
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError):
+        return unavailable("Historical candidate missing or current native recheck failed")

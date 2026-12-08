@@ -24,3 +24,11 @@ fix or publication authority. Current source adapter: Debian 12/13 amd64.
 Mixed binary versions are now pinned individually using the v2 contract.
 Different installed source versions, ambiguous identities and previously
 locally rebuilt sources remain blocked. The worklist remains non-executing.
+
+Use source-worklist --pipeline-id ID --replan to preview the current
+contract gate against historical HIGH/CRITICAL scan evidence. The stored
+worklist must first reconcile with the stored direct DB rows, and the
+exact local candidate must still pass native inventory verification.
+No new scan, DB refresh, package mutation, or database write. This is a
+historical planning preview, not a current advisory assessment. Old and
+new blocked/awaiting counts are explicitly reported.

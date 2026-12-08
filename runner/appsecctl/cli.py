@@ -1115,6 +1115,7 @@ def main(argv: list[str] | None = None) -> int:
 
     source_parser=subparsers.add_parser("source-worklist",help="Read-only residual HIGH/CRITICAL source worklist")
     source_parser.add_argument("--pipeline-id",required=True)
+    source_parser.add_argument("--replan",action="store_true",help="Read-only replan from historical evidence after live native inventory verification")
 
     args = parser.parse_args(argv)
 
@@ -1193,7 +1194,7 @@ def main(argv: list[str] | None = None) -> int:
             payload=db.pipeline_summary(conn,args.pipeline_id)
         if not payload or not payload.get("pipeline"):
             raise RuntimeError("Pipeline not found")
-        result=source_worklist.from_pipeline(payload)
+        result=source_worklist.from_pipeline(payload,replan=args.replan)
         print(json.dumps(result,indent=2,ensure_ascii=True))
         return 0 if result["status"]=="observed" else 1
     if args.command == "remediation-audit":
